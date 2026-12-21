@@ -6,8 +6,11 @@ const screen2d = canvas.getContext('2d');
 // another, both layers stay alive and are added together. `g` is the layer being drawn.
 const layers = new Map(); // name: { g, weight }
 let g;
-const glow = document.createElement('canvas');
-const glow2d = glow.getContext('2d');
+// The glow is the picture halved in size again and again, then doubled back up. Each step
+// blends neighbouring pixels, which adds up to a wide, soft and very cheap blur.
+const glows = [4, 8, 16, 32].map((shrink) => ({ shrink, pen: document.createElement('canvas').getContext('2d') }));
+const glow = glows[0].pen.canvas;
+const glow2d = glows[0].pen;
 
 let width = 0;
 let height = 0;
@@ -469,11 +472,17 @@ function drawFrame(dt) {
     screen2d.globalAlpha = shown;
     screen2d.drawImage(g.canvas, 0, 0);
     if (visuals[name].glow) {
-      // Shrinking and stretching the picture is a very cheap blur
       glow2d.globalAlpha = shown * visuals[name].glow;
       glow2d.drawImage(g.canvas, 0, 0, glow.width, glow.height);
     }
   }
+  const copy = (from, to) => {
+    to.pen.globalCompositeOperation = 'copy';
+    to.pen.drawImage(from.pen.canvas, 0, 0, to.pen.canvas.width, to.pen.canvas.height);
+  };
+  for (let i = 1; i < glows.length; i++) copy(glows[i - 1], glows[i]);
+  for (let i = glows.length - 1; i > 0; i--) copy(glows[i], glows[i - 1]);
+
   zoomTo(1 + sound.beat * 0.018);
   screen2d.globalAlpha = 0.7 + sound.beat * 0.3;
   screen2d.drawImage(glow, 0, 0, w, h);
@@ -481,6 +490,56 @@ function drawFrame(dt) {
   const blocksShown = ease(layers.get('Blocks')?.weight || 0);
   stage.style.display = blocksShown ? 'grid' : 'none';
   stage.style.opacity = blocksShown * brightness;
+}
+
+/* Previews for the picker: a few frames of each visual with made-up music */
+
+function drawPreview(name, target) {
+  const kept = { width, height, g, time, travel, sinceRow, drive, steer, sound: { ...sound }, bands: bands.slice(), wave: wave.slice(), caps: caps.slice(), stars: stars.map((star) => ({ ...star })), terrain: terrain.map((row) => row.slice()) };
+  width = 480;
+  height = 360;
+  g = target.getContext('2d');
+  g.setTransform(target.width / width, 0, 0, target.height / height, 0, 0);
+  time = 3;
+  travel = 2;
+  drive = 40;
+  steer = 0;
+  for (let i = 0; i < BANDS; i++) bands[i] = 0.34 + 0.24 * Math.sin(i * 0.33) + 0.16 * Math.sin(i * 1.1 + 1);
+  for (let i = 0; i < wave.length; i++) wave[i] = 0.6 * Math.sin(i * 0.017) * Math.sin(i * 0.004);
+  summarise();
+  sound.beat = 0;
+  if (name === 'Blocks') previewBlocks();
+  else for (let i = 0; i < 40; i++) visuals[name].draw(name === 'Terrain' ? 0.05 : 0.02);
+
+  ({ width, height, g, time, travel, sinceRow, drive, steer } = kept);
+  Object.assign(sound, kept.sound);
+  bands.set(kept.bands);
+  wave.set(kept.wave);
+  caps.set(kept.caps);
+  stars.forEach((star, i) => Object.assign(star, kept.stars[i]));
+  terrain.forEach((row, i) => row.set(kept.terrain[i]));
+}
+
+function previewBlocks() {
+  fadeScene(1);
+  const face = (points, fill) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    points.forEach(([x, y]) => g.lineTo(x, y));
+    g.fill();
+  };
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < 5; col++) {
+      const far = Math.hypot(row - 2, col - 2) / 2.9;
+      const x = 240 + (col - row) * 42;
+      const y = 175 + (col + row - 4) * 24 + 40;
+      const up = 26 + bands[Math.floor(far * 60 + row * 5)] * 130 * (1.2 - far);
+      const color3 = (dim) => `rgb(${mix(far).map((c) => Math.round(c * dim)).join(' ')})`;
+      face([[x - 38, y - up], [x, y + 22 - up], [x, y + 22], [x - 38, y]], color3(0.55));
+      face([[x + 38, y - up], [x, y + 22 - up], [x, y + 22], [x + 38, y]], color3(0.32));
+      face([[x - 38, y - up], [x, y - 22 - up], [x + 38, y - up], [x, y + 22 - up]], color3(1));
+    }
+  }
 }
 
 function resizeCanvas() {
@@ -491,8 +550,10 @@ function resizeCanvas() {
   // Video encoders need even sizes
   canvas.width = Math.round((width * scale) / 2) * 2;
   canvas.height = Math.round((height * scale) / 2) * 2;
-  glow.width = Math.ceil(width / 14);
-  glow.height = Math.ceil(height / 14);
+  for (const { shrink, pen } of glows) {
+    pen.canvas.width = Math.ceil(canvas.width / shrink);
+    pen.canvas.height = Math.ceil(canvas.height / shrink);
+  }
   for (const layer of layers.values()) {
     // Resizing wipes a canvas, so carry the picture over
     const old = layer.g.canvas;

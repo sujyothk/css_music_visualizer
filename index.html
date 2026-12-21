@@ -4,15 +4,45 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<title>Music Visualizer</title>
-	<meta name="description" content="Play a song and watch it move. Seven visuals, right in your browser.">
+	<meta name="description" content="Play a song and watch it move. Eight visuals, right in your browser.">
 	<meta name="theme-color" content="#000000">
+	<meta property="og:type" content="website">
+	<meta property="og:title" content="Music Visualizer">
+	<meta property="og:description" content="Play a song and watch it move.">
+	<meta property="og:url" content="https://sujyothk.github.io/css_music_visualizer/">
+	<meta property="og:image" content="https://sujyothk.github.io/css_music_visualizer/preview.jpg">
+	<meta property="og:image:width" content="1200">
+	<meta property="og:image:height" content="630">
+	<meta property="og:image:alt" content="A red supercar driving into a neon sunset, with the sea and skyline shaped by music">
+	<meta name="twitter:card" content="summary_large_image">
 	<link rel="icon" href="icon.svg" type="image/svg+xml">
 	<link rel="stylesheet" href="style.css">
 	<script src="audio.js" defer></script>
 	<script src="visuals.js" defer></script>
+	<script src="outrun.js" defer></script>
+	<script src="tags.js" defer></script>
 	<script src="script.js" defer></script>
 </head>
 <body class="start">
+	<svg hidden>
+		<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7.5 4.7c0-1 1.1-1.6 2-1.1l11 6.9c.9.5.9 1.7 0 2.2l-11 6.9c-.9.5-2-.1-2-1.1z"/></symbol>
+		<symbol id="i-pause" viewBox="0 0 24 24"><rect fill="currentColor" x="5.5" y="4" width="4.6" height="16" rx="1.4"/><rect fill="currentColor" x="13.9" y="4" width="4.6" height="16" rx="1.4"/></symbol>
+		<symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" d="M2.5 7.2c0-.9 1-1.5 1.8-1L11.5 11V7.2c0-.9 1-1.5 1.8-1l7.7 4.9c.7.4.7 1.4 0 1.8l-7.7 4.9c-.8.5-1.8-.1-1.8-1V13l-7.2 4.8c-.8.5-1.8-.1-1.8-1z"/></symbol>
+		<symbol id="i-visuals" viewBox="0 0 24 24"><path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4"/></symbol>
+		<symbol id="i-queue" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+		<symbol id="i-more" viewBox="0 0 24 24"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+		<symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.5a8 8 0 0 1 0 11"/></symbol>
+		<symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+		<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+		<symbol id="i-tab" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9.5h18"/></symbol>
+		<symbol id="i-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4" fill="currentColor"/></symbol>
+		<symbol id="i-full" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5"/></symbol>
+		<symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14.5l6-6 6 6"/></symbol>
+		<symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+		<symbol id="i-remove" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol>
+		<symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></symbol>
+	</svg>
+
 	<canvas id="canvas" aria-hidden="true"></canvas>
 	<div id="stage" aria-hidden="true"><div id="blocks"></div></div>
 	<audio id="audio"></audio>
@@ -20,41 +50,62 @@
 
 	<main id="intro">
 		<h1>Drop a song.<br>Watch it move.</h1>
-		<div class="row">
+		<div class="choices">
 			<button type="button" class="primary" data-do="choose">Choose songs</button>
-			<button type="button" data-do="demo">Play the demo</button>
-			<button type="button" data-do="mic">Use microphone</button>
+			<button type="button" class="glass" data-do="demo">Play the demo</button>
+			<button type="button" class="glass" data-do="mic">Use microphone</button>
 		</div>
 		<p>Everything stays on your device.</p>
 	</main>
 
-	<section id="dock" aria-label="Controls">
-		<div id="reveal"><div id="player" class="row">
-			<button type="button" data-do="previous" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM19 5v14L9.5 12z"/></svg></button>
-			<button type="button" id="play" data-do="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="iconPlay" d="M7 4.5v15L20 12z"/><path class="iconPause" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
-			<button type="button" data-do="next" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM5 5v14l9.5-7z"/></svg></button>
-			<span id="title"></span>
-			<input type="range" id="seek" min="0" max="1" step="any" value="0" aria-label="Position">
-			<span id="clock">0:00</span>
-			<label id="loudness">Volume <input type="range" id="volume" min="0" max="1" step="0.01" value="1"></label>
-		</div></div>
-		<div class="row spread">
-			<div id="visuals" class="row" role="group" aria-label="Visual"></div>
-			<div id="themes" class="row" role="group" aria-label="Colours"></div>
+	<section id="dock" class="glass" aria-label="Player">
+		<div id="now">
+			<div class="art" id="art"></div>
+			<div id="names"><strong id="title"></strong><span id="artist"></span></div>
 		</div>
-		<div id="actions" class="row">
-			<button type="button" data-do="choose">Add songs</button>
-			<button type="button" data-do="mic" id="mic" aria-pressed="false">Microphone</button>
-			<button type="button" data-do="tab" id="tab" aria-pressed="false">Tab audio</button>
-			<button type="button" data-do="auto" id="auto" aria-pressed="false">Auto switch</button>
-			<button type="button" data-do="record" id="record" aria-pressed="false">Record</button>
-			<button type="button" data-do="fullscreen" id="fullscreen">Full screen</button>
-			<span id="alignment" class="row">
-				<label>Across <select id="alignX"><option value="left">Left</option><option value="middle">Middle</option><option value="right">Right</option></select></label>
-				<label>Up and down <select id="alignY"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
-			</span>
+		<div id="transport">
+			<button type="button" data-do="previous" aria-label="Previous song"><svg class="flip"><use href="#i-next"/></svg></button>
+			<button type="button" id="play" data-do="play" aria-label="Play"><svg class="iconPlay"><use href="#i-play"/></svg><svg class="iconPause"><use href="#i-pause"/></svg></button>
+			<button type="button" data-do="next" aria-label="Next song"><svg><use href="#i-next"/></svg></button>
+		</div>
+		<div id="tools">
+			<label id="loudness"><svg aria-hidden="true"><use href="#i-volume"/></svg><input type="range" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Volume"></label>
+			<button type="button" data-sheet="look" aria-expanded="false" aria-controls="look" aria-label="Visuals"><svg><use href="#i-visuals"/></svg></button>
+			<button type="button" data-sheet="queue" aria-expanded="false" aria-controls="queue" aria-label="Playing next"><svg><use href="#i-queue"/></svg></button>
+			<button type="button" data-sheet="more" aria-expanded="false" aria-controls="more" aria-label="More"><svg><use href="#i-more"/></svg></button>
+		</div>
+		<div id="timeline">
+			<span id="clock">0:00</span>
+			<input type="range" id="seek" min="0" max="1" step="any" value="0" aria-label="Position">
+			<span id="left"></span>
 		</div>
 	</section>
-	<p id="message" role="status"></p>
+
+	<section id="look" class="sheet glass" aria-label="Visuals">
+		<div id="visuals" role="group" aria-label="Visual"></div>
+		<div class="line"><span>Colour</span><div id="themes" role="group" aria-label="Colour"></div></div>
+		<div id="alignment">
+			<div class="line"><span>Across</span><div class="segments" role="group" aria-label="Across" data-axis="x"><button type="button" value="left">Left</button><button type="button" value="middle">Middle</button><button type="button" value="right">Right</button></div></div>
+			<div class="line"><span>Up and down</span><div class="segments" role="group" aria-label="Up and down" data-axis="y"><button type="button" value="top">Top</button><button type="button" value="middle">Middle</button><button type="button" value="bottom">Bottom</button></div></div>
+		</div>
+		<div class="line"><span id="autoLabel">Switch automatically</span><button type="button" role="switch" id="auto" data-do="auto" aria-checked="false" aria-labelledby="autoLabel"></button></div>
+	</section>
+
+	<section id="queue" class="sheet glass" aria-label="Playing next">
+		<h2>Playing Next</h2>
+		<ol id="songs"></ol>
+		<button type="button" class="menuItem" data-do="choose"><svg><use href="#i-add"/></svg>Add songs</button>
+	</section>
+
+	<section id="more" class="sheet glass" aria-label="More">
+		<button type="button" class="menuItem" data-do="choose"><svg><use href="#i-add"/></svg>Add songs</button>
+		<button type="button" class="menuItem" data-do="mic" id="mic" aria-pressed="false"><svg><use href="#i-mic"/></svg>Microphone</button>
+		<button type="button" class="menuItem" data-do="tab" id="tab" aria-pressed="false"><svg><use href="#i-tab"/></svg>Tab audio</button>
+		<hr>
+		<button type="button" class="menuItem" data-do="record" id="record" aria-pressed="false"><svg><use href="#i-record"/></svg><span>Record video</span></button>
+		<button type="button" class="menuItem" data-do="fullscreen" id="fullscreen"><svg><use href="#i-full"/></svg>Full screen</button>
+	</section>
+
+	<p id="message" class="glass" role="status"></p>
 </body>
 </html>
