@@ -2,9 +2,9 @@
 
 Drop a song and watch it move. Try it [here](https://sujyothk.github.io/css_music_visualizer/).
 
-- **Eight visuals:** Bars, Ring, Wave, Terrain, Warp, Kaleido (a WebGL shader), Blocks (HTML and CSS 3D transforms, no canvas) and Outrun (a supercar driving through a sea made of music)
+- **Eight visuals:** Bars, Ring, Wave, Terrain, Warp, Kaleido (a WebGL shader), Blocks (HTML and CSS 3D transforms, no canvas) and Outrun (a 3D supercar crossing a sea made of music, at the speed of the beat)
 - **Any sound:** a queue of your own songs with their artwork, a built-in demo track, the microphone, or another browser tab
-- **Moves with the beat**, in five colour themes, or one made from the album cover
+- **Finds the beat and the tempo**, in five colour themes, or one made from the album cover
 - **Records** what you see and hear as a video
 - **Private:** nothing is uploaded
 
@@ -28,6 +28,6 @@ Plain HTML, CSS and JavaScript. Nothing to install: open `index.html` in a brows
 
 - `audio.js`: playback, frequency bands, beat detection and the demo track
 - `visuals.js`: one function per visual. To add your own, write a function and list it in `visuals`.
-- `outrun.js`: the Outrun visual
+- `outrun.js`: the Outrun visual, with its 3D models and WebGL 2 shaders
 - `tags.js`: reads song titles, artists and covers, and makes colours from covers
 - `script.js`: controls, song queue and recording

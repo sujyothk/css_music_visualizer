@@ -105,6 +105,7 @@ async function playSong(song) {
   if (songUrl) URL.revokeObjectURL(songUrl);
   songUrl = URL.createObjectURL(song.file);
   audio.src = songUrl;
+  forgetTempo();
   switching = false;
   fadeSong(1, 0.25);
   try {
@@ -261,6 +262,7 @@ async function listen(kind) {
   audio.pause();
   endLive();
   startLive(stream);
+  forgetTempo();
   $(kind).setAttribute('aria-pressed', 'true');
   describe(kind === 'mic' ? 'Microphone' : 'Tab audio', 'Listening');
   openSheet(null);

@@ -8,7 +8,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const audio = document.getElementById('audio');
 const bands = new Float32Array(BANDS); // bass to treble, 0 to 1
 const wave = new Float32Array(2048); // the raw waveform, -1 to 1
-const sound = { bass: 0, mid: 0, treble: 0, level: 0, beat: 0, beats: 0 };
+const sound = { bass: 0, mid: 0, treble: 0, level: 0, beat: 0, beats: 0, tempo: 0 };
 
 let context;
 let analyser;
@@ -129,6 +129,74 @@ function levelOut(dt) {
   leveller.gain.setTargetAtTime(10 ** (boost / 20), context.currentTime, 0.05);
 }
 
+// Tempo: note how strongly new sounds start, 50 times a second, over the last 8 seconds.
+// The right tempo is the one where that pattern best lines up with itself a few beats later.
+const SLOTS = 400;
+const SLOT = 0.02;
+const starts = new Float32Array(SLOTS);
+const lastLevels = new Float32Array(48);
+let slot = 0;
+let slotTime = 0;
+let slotPeak = 0;
+let heard = 0;
+
+function findTempo(dt) {
+  let fresh = 0;
+  for (let i = 0; i < 48; i++) {
+    const level = levelBetween(hzAt(i / 48), hzAt((i + 1) / 48));
+    fresh += Math.max(0, level - lastLevels[i]) * (i < 12 ? 3 : 1); // drums and bass count most
+    lastLevels[i] = level;
+  }
+  slotPeak = Math.max(slotPeak, fresh);
+  slotTime += dt;
+  while (slotTime >= SLOT) {
+    slotTime -= SLOT;
+    starts[slot++ % SLOTS] = slotPeak;
+    if (slotTime < SLOT) slotPeak = 0;
+    heard++;
+    if (heard > 150 && heard % 25 === 0) measureTempo();
+  }
+}
+
+function measureTempo() {
+  const count = Math.min(heard, SLOTS);
+  const line = Array.from({ length: count }, (_, i) => starts[(slot - count + i + SLOTS * 2) % SLOTS]);
+  const mean = line.reduce((a, b) => a + b, 0) / count;
+  for (let i = 0; i < count; i++) line[i] -= mean;
+  const match = (lag) => {
+    let sum = 0;
+    for (let i = lag; i < count; i++) sum += line[i] * line[i - lag];
+    return sum / (count - lag);
+  };
+  const energy = match(0);
+  if (energy < 1e-4) return;
+  const matches = Array.from({ length: Math.min(count - 30, 180) }, (_, lag) => match(lag) / energy);
+  let best = 0;
+  let found = 0;
+  for (let tempo = 70; tempo <= 180; tempo += 0.5) {
+    let score = 0;
+    let used = 0;
+    for (let beats = 1; beats <= 4; beats++) {
+      const lag = (beats * 60) / tempo / SLOT;
+      const i = Math.floor(lag);
+      if (i + 1 >= matches.length) break;
+      score += matches[i] + (matches[i + 1] - matches[i]) * (lag - i);
+      used++;
+    }
+    // Half and double speed also line up, so lean gently towards everyday tempos
+    score = (score / used) * Math.exp(-0.5 * (Math.log2(tempo / 118) / 0.75) ** 2);
+    if (score > best) [best, found] = [score, tempo];
+  }
+  if (best < 0.12) return; // no steady beat, so keep the last answer
+  const close = Math.abs(found - sound.tempo) < 6;
+  sound.tempo = sound.tempo && close ? sound.tempo + (found - sound.tempo) * 0.3 : found;
+}
+
+function forgetTempo() {
+  sound.tempo = heard = slotPeak = 0;
+  starts.fill(0);
+}
+
 function updateSound(dt) {
   analyser.getByteFrequencyData(levels);
   levelOut(dt);
@@ -145,6 +213,7 @@ function updateSound(dt) {
   }
   sound.beat *= Math.exp(-dt * 5);
   findBeat(dt);
+  findTempo(dt);
   summarise();
 }
 
