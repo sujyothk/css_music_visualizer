@@ -34,6 +34,13 @@ function setUpAudio() {
     fader = context.createGain();
     leveller = context.createGain();
     leveller.connect(analyser);
+    quick = context.createAnalyser();
+    quick.fftSize = 1024;
+    quick.smoothingTimeConstant = 0;
+    quick.minDecibels = -85;
+    quick.maxDecibels = -18;
+    quickLevels = new Uint8Array(quick.frequencyBinCount);
+    leveller.connect(quick);
     fader.connect(leveller);
     fader.connect(volume);
 
@@ -195,6 +202,7 @@ function measureTempo() {
 function forgetTempo() {
   sound.tempo = heard = slotPeak = 0;
   starts.fill(0);
+  forgetParts();
 }
 
 function updateSound(dt) {
@@ -214,6 +222,7 @@ function updateSound(dt) {
   sound.beat *= Math.exp(-dt * 5);
   findBeat(dt);
   findTempo(dt);
+  findParts(dt);
   summarise();
 }
 

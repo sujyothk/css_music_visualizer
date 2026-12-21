@@ -1,0 +1,474 @@
+// Band: four players in silhouette against a setting sun. The drummer follows the drums.
+// The three in front share out bass, guitar, voice, keys and sax, and swap when the music does.
+
+// Everything is measured in metres from a point on the floor between the feet, y going down.
+const newBand = () => ({
+  phase: 0, // beats, so whole numbers land on the beat
+  beats: 0,
+  move: 0.3, // how much everyone is moving
+  sinceSwap: 0,
+  heard: Object.fromEntries(PARTS.map((name) => [name, 0])),
+  players: [
+    { x: -0.212, hair: 'round', wide: 1, plays: 'bass' },
+    { x: -0.078, hair: 'short', wide: 1.08, plays: 'voice' },
+    { x: 0.243, hair: 'long', wide: 0.95, plays: 'guitar' },
+  ].map((player) => ({ ...player, next: null, up: 1, held: 0, stroke: 1, side: 1, hits: 0, pitch: 0.5, busy: 0 })),
+  drummer: { shaker: 0, sinceDrum: 0, hits: 0, side: 1, stroke: 1 },
+});
+let band = newBand();
+
+const between = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+const glide = (from, to, dt, rate) => from + (to - from) * (1 - Math.exp(-dt * rate));
+
+/* Who plays what */
+
+function rehearse(dt) {
+  const calmly = calm.matches ? 0.3 : 1;
+  band.phase += (dt * (isPlaying() ? sound.tempo || 110 : 50)) / 60;
+  if (band.beats !== sound.beats) {
+    band.beats = sound.beats;
+    band.phase += (Math.round(band.phase) - band.phase) * 0.35;
+  }
+  band.move = glide(band.move, (isPlaying() ? 0.45 + Math.min(0.75, sound.level * 1.4) : 0.22) * calmly, dt, 2);
+  band.sinceSwap += dt;
+  for (const name of PARTS) band.heard[name] = glide(band.heard[name], parts[name].level, dt, 1.1);
+
+  // One swap at a time: the player whose part matters least takes up the loudest part nobody
+  // has. It has to be clearly louder, and players keep an instrument for a few seconds.
+  const taken = band.players.map((player) => player.next || player.plays);
+  const [wanted] = PARTS.filter((name) => !taken.includes(name)).sort((a, b) => band.heard[b] - band.heard[a]);
+  const [spare] = band.players.filter((player) => !player.next && player.up === 1).sort((a, b) => band.heard[a.plays] - band.heard[b.plays]);
+  const onBeat = sound.beat > 0.8 || band.sinceSwap > 5;
+  if (isPlaying() && spare && spare.held > 3.5 && band.sinceSwap > 1 && onBeat && band.heard[wanted] > Math.max(0.3, band.heard[spare.plays] + 0.15)) {
+    spare.next = wanted;
+    band.sinceSwap = 0;
+  }
+
+  for (const player of band.players) {
+    player.held += dt;
+    if (player.next) {
+      player.up = Math.max(0, player.up - dt / 0.38);
+      if (player.up === 0) Object.assign(player, { plays: player.next, next: null, held: 0 });
+    } else player.up = Math.min(1, player.up + dt / 0.48);
+    const part = parts[player.plays];
+    const playing = isPlaying() ? Math.min(1, Math.max(0, part.level - 0.1) * 4) : 0;
+    player.busy = glide(player.busy, playing, dt, 6);
+    if (part.hits !== player.hits) {
+      player.hits = part.hits;
+      player.side *= -1; // down, then up
+    }
+    player.stroke = glide(player.stroke, player.side, dt, 22);
+    player.pitch = glide(player.pitch, part.pitch, dt, 9);
+  }
+
+  // With only shakers and cymbals left, the drummer picks up a tambourine
+  const { drummer } = band;
+  drummer.sinceDrum = drums.kick.hit > 0.6 || drums.snare.hit > 0.6 ? 0 : drummer.sinceDrum + dt;
+  const shaking = isPlaying() && drummer.sinceDrum > 4 && drums.hats.level > 0.35;
+  drummer.shaker = Math.max(0, Math.min(1, drummer.shaker + (shaking ? dt : -dt) / 0.6));
+  if (drums.hats.hits !== drummer.hits) {
+    drummer.hits = drums.hats.hits;
+    drummer.side *= -1;
+  }
+  drummer.stroke = glide(drummer.stroke, drummer.side, dt, 25);
+}
+
+/* Drawing with one flat colour */
+
+const shape = (...points) => {
+  g.beginPath();
+  for (const [x, y] of points) g.lineTo(x, y);
+  g.closePath();
+  g.fill();
+};
+const dot = (x, y, wide, tall = wide, turn = 0) => {
+  g.beginPath();
+  g.ellipse(x, y, wide, tall, turn, 0, TAU);
+  g.fill();
+};
+const line = (thick, ...points) => {
+  g.lineWidth = thick;
+  g.beginPath();
+  for (const [x, y] of points) g.lineTo(x, y);
+  g.stroke();
+};
+
+// A limb that is thicker at one end
+function limb([ax, ay], [bx, by], from, to) {
+  const angle = Math.atan2(by - ay, bx - ax);
+  g.beginPath();
+  g.arc(ax, ay, from, angle + Math.PI / 2, angle - Math.PI / 2);
+  g.arc(bx, by, to, angle - Math.PI / 2, angle + Math.PI / 2);
+  g.closePath();
+  g.fill();
+}
+
+// Two bones of known length reaching from a to b. Returns the joint and where the end got to.
+function reach(a, b, upper, lower, side) {
+  let dx = b[0] - a[0];
+  let dy = b[1] - a[1];
+  let far = Math.hypot(dx, dy) || 0.001;
+  const most = (upper + lower) * 0.998;
+  if (far > most) {
+    dx *= most / far;
+    dy *= most / far;
+    far = most;
+  }
+  const along = Math.max(-upper, Math.min(upper, (upper * upper - lower * lower + far * far) / (2 * far)));
+  const out = Math.sqrt(upper * upper - along * along) * side;
+  return [[a[0] + (dx * along - dy * out) / far, a[1] + (dy * along + dx * out) / far], [a[0] + dx, a[1] + dy]];
+}
+
+function arm(shoulder, hand, side) {
+  // Of the two ways an elbow can bend, take the one that hangs down and points away from the body
+  const relaxed = ([[x, y]]) => y + x * side * 0.6;
+  const [elbow, wrist] = [1, -1].map((bend) => reach(shoulder, hand, 0.3, 0.29, bend)).sort((a, b) => relaxed(b) - relaxed(a))[0];
+  limb(shoulder, elbow, 0.075, 0.055);
+  limb(elbow, wrist, 0.055, 0.034);
+  dot(wrist[0], wrist[1], 0.042);
+}
+
+function leg(hip, foot, side) {
+  const [knee, ankle] = reach(hip, [foot[0], foot[1] - 0.07], 0.43, 0.43, side);
+  limb(hip, knee, 0.098, 0.058);
+  limb(knee, ankle, 0.058, 0.04);
+  const toe = foot[0] + (foot[0] > hip[0] ? 0.14 : -0.14);
+  shape([ankle[0] - 0.045, ankle[1]], [ankle[0] + 0.045, ankle[1]], [Math.max(foot[0] + 0.05, toe), foot[1] - 0.03], [Math.max(foot[0] + 0.05, toe), foot[1]], [Math.min(foot[0] - 0.05, toe), foot[1]], [Math.min(foot[0] - 0.05, toe), foot[1] - 0.03]);
+}
+
+// A square-shouldered jacket, from the collar to the hem
+function jacket(x, top, hips, hem, wide) {
+  const half = 0.235 * wide;
+  g.beginPath();
+  g.moveTo(x - 0.06, top - 0.05);
+  g.lineTo(x + 0.06, top - 0.05);
+  g.lineTo(x + half - 0.03, top);
+  g.quadraticCurveTo(x + half, top + 0.01, x + half, top + 0.06);
+  g.quadraticCurveTo(x + half - 0.02, top + 0.2, (x + hips) / 2 + 0.155 * wide, (top + hem) / 2 + 0.04);
+  g.lineTo(hips + 0.218 * wide, hem);
+  g.lineTo(hips - 0.218 * wide, hem);
+  g.lineTo((x + hips) / 2 - 0.155 * wide, (top + hem) / 2 + 0.04);
+  g.quadraticCurveTo(x - half + 0.02, top + 0.2, x - half, top + 0.06);
+  g.quadraticCurveTo(x - half, top + 0.01, x - half + 0.03, top);
+  g.fill();
+}
+
+function head(x, y, tilt, hair, swing) {
+  g.save();
+  g.translate(x, y + 0.12); // tilts from the neck
+  g.rotate(tilt);
+  limb([0, 0.07], [0, -0.05], 0.062, 0.055);
+  dot(0, -0.13, 0.092, 0.125);
+  if (hair === 'round') {
+    // Curls, so the edge is not a perfect ball
+    for (let i = 0; i < 9; i++) dot(Math.cos(i * 0.52 - 3.66) * 0.092, -0.165 + Math.sin(i * 0.52 - 3.66) * 0.075, 0.056);
+    dot(0, -0.17, 0.12, 0.1);
+  } else if (hair === 'short') {
+    shape([-0.092, -0.12], [-0.098, -0.2], [-0.07, -0.262], [0.01, -0.275], [0.075, -0.258], [0.1, -0.2], [0.092, -0.12]);
+  } else if (hair === 'long') {
+    dot(0, -0.165, 0.112, 0.108);
+    g.beginPath();
+    g.moveTo(-0.11, -0.18);
+    g.bezierCurveTo(-0.14, -0.05, -0.15 + swing, 0.02, -0.17 + swing, 0.19);
+    g.lineTo(-0.09 + swing, 0.16);
+    g.lineTo(0.09 + swing, 0.17);
+    g.lineTo(0.165 + swing, 0.2);
+    g.bezierCurveTo(0.145 + swing, 0.02, 0.14, -0.05, 0.11, -0.18);
+    g.fill();
+  } else {
+    dot(0, -0.15, 0.12, 0.125);
+    shape([-0.12, -0.15], [-0.125, -0.03], [-0.06, -0.01], [0.06, -0.01], [0.125, -0.03], [0.12, -0.15]);
+  }
+  g.restore();
+}
+
+/* Instruments. Each draws itself and returns where its player's two hands go. */
+
+const instruments = {
+  guitar: (player, body) => strings(player, body, false),
+  bass: (player, body) => strings(player, body, true),
+
+  voice(player, { mouth, phase, move }) {
+    const top = [mouth[0] + 0.12, mouth[1] + 0.05];
+    line(0.022, [0.36, 0], [0.28, -1.32], top);
+    dot(0.36, -0.012, 0.15, 0.022);
+    limb(top, [mouth[0] + 0.07, mouth[1] + 0.02], 0.022, 0.036);
+    // One hand on the stand. The other rises with the voice.
+    const lift = player.busy * (0.35 + player.pitch * 0.65);
+    return [[-0.3 - lift * 0.2, -0.86 - lift * 0.78 - Math.sin(phase * Math.PI) * 0.05 * move], [0.297, -1.08]];
+  },
+
+  keys(player, { phase, move }) {
+    const y = -0.98 + Math.sin(phase * TAU) * 0.006 * move;
+    line(0.03, [-0.3, 0], [0.3, y]);
+    line(0.03, [0.3, 0], [-0.3, y]);
+    line(0.03, [-0.36, -0.012], [-0.22, -0.012]);
+    line(0.03, [0.22, -0.012], [0.36, -0.012]);
+    shape([-0.45, y - 0.045], [0.45, y - 0.045], [0.45, y + 0.045], [-0.45, y + 0.045]);
+    const press = (side) => y - 0.075 - Math.max(0, player.stroke * side) * 0.09 * player.busy;
+    const shift = (player.pitch - 0.5) * 0.16 * player.busy;
+    return [[-0.24 + shift, press(1)], [0.24 + shift, press(-1)]];
+  },
+
+  sax(player, { mouth, move, phase }) {
+    const [x, y] = [mouth[0] + 0.07, mouth[1] + 0.02];
+    g.save();
+    g.translate(x, y);
+    g.rotate(-0.1 - player.busy * (0.02 + player.pitch * 0.12) + Math.sin(phase * Math.PI) * 0.03 * move);
+    line(0.028, [-0.03, 0.005], [0.06, -0.035], [0.12, 0]);
+    limb([0.12, 0], [0.2, 0.52], 0.022, 0.052);
+    g.lineWidth = 0.105;
+    g.beginPath();
+    g.arc(0.275, 0.53, 0.075, Math.PI, 0, true);
+    g.stroke();
+    shape([0.3, 0.55], [0.4, 0.55], [0.5, 0.2], [0.29, 0.24]); // bell
+    dot(0.395, 0.22, 0.108, 0.026, -0.19);
+    for (const t of [0.22, 0.4, 0.58, 0.76]) dot(0.143 + t * 0.11, t * 0.52, 0.024);
+    const spot = (px, py) => g.getTransform().transformPoint({ x: px, y: py });
+    const hands = [spot(0.17, 0.42 + player.stroke * 0.012 * player.busy), spot(0.13, 0.17 - player.stroke * 0.012 * player.busy)];
+    g.restore();
+    const back = g.getTransform().inverse();
+    return hands.map((hand) => {
+      const { x: hx, y: hy } = back.transformPoint(hand);
+      return [hx, hy];
+    });
+  },
+};
+
+function strings(player, { hips, phase, move }, isBass) {
+  const long = isBass ? 0.92 : 0.74;
+  const size = isBass ? 1.12 : 1;
+  const angle = -0.5 - Math.sin(phase * Math.PI) * 0.05 * move - player.busy * player.pitch * 0.08;
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  const x = hips - 0.06;
+  const y = -1.02;
+  const at = (along, across) => [x + along * cos - across * sin, y + along * sin + across * cos];
+  g.save();
+  g.translate(x, y);
+  g.rotate(angle);
+  g.beginPath(); // the body, with two horns beside the neck
+  g.moveTo(0.2 * size, -0.03);
+  g.bezierCurveTo(0.24 * size, -0.2 * size, 0.12 * size, -0.17 * size, 0.04 * size, -0.12 * size);
+  g.bezierCurveTo(-0.06 * size, -0.2 * size, -0.27 * size, -0.2 * size, -0.27 * size, 0);
+  g.bezierCurveTo(-0.27 * size, 0.2 * size, -0.05 * size, 0.2 * size, 0.04 * size, 0.13 * size);
+  g.bezierCurveTo(0.1 * size, 0.16 * size, 0.2 * size, 0.18 * size, 0.18 * size, 0.03);
+  g.fill();
+  shape([0, -0.026], [long, -0.018], [long, 0.018], [0, 0.026]);
+  // The head of the neck, with tuning pegs
+  shape([long - 0.01, -0.02], [long + 0.05, -0.05], [long + (isBass ? 0.2 : 0.16), -0.035], [long + (isBass ? 0.21 : 0.17), 0.012], [long + 0.04, 0.03], [long - 0.01, 0.02]);
+  for (let i = 0; i < (isBass ? 4 : 6); i++) dot(long + 0.055 + i * (isBass ? 0.042 : 0.022), isBass ? -0.066 : -0.056, isBass ? 0.017 : 0.011);
+  g.restore();
+  // One hand strums across the strings, the other climbs the neck as the notes get higher
+  const strum = player.stroke * (isBass ? 0.03 : 0.085) * player.busy;
+  return [at(-0.06, strum), at(long - 0.1 - player.pitch * 0.3, 0.02)];
+}
+
+/* Players */
+
+function drawPlayer(player, i) {
+  const { move } = band;
+  const phase = band.phase + i * 0.06; // nobody is in perfect step
+  const sway = Math.sin(phase * Math.PI + i * 0.9) * 0.045 * move;
+  const dip = (0.5 + 0.5 * Math.cos(phase * TAU)) * 0.034 * move;
+  const hips = sway;
+  const chest = sway * 0.35 + (player.plays === 'sax' ? -0.03 * player.busy * player.up : 0);
+  const hipY = -0.915 + dip;
+  const top = -1.46 + dip * 1.1;
+  const tilt = Math.sin(phase * Math.PI + i) * 0.09 * move + (player.plays === 'voice' ? 0.06 : 0);
+  const nod = Math.max(0, Math.cos(phase * TAU)) * 0.025 * move;
+
+  leg([hips - 0.085, hipY], [-0.23, 0], 1);
+  leg([hips + 0.085, hipY], [0.23, 0], -1);
+  jacket(chest, top, hips, hipY + 0.13, player.wide);
+  head(chest, top - 0.12 + nod, tilt, player.hair, -sway * 1.2);
+
+  // Swapping: the old instrument goes down behind the edge of the stage, a new one comes up
+  const up = ease(player.up);
+  const drop = (1 - up) * 1.75;
+  g.save();
+  g.translate(0, drop);
+  const mouth = [chest + tilt * 0.2, top - 0.1 + nod];
+  const hands = instruments[player.plays](player, { hips, phase, move, mouth });
+  g.restore();
+  const grip = Math.max(0, Math.min(1, 1.25 - drop * 1.3)); // lets go once it is out of reach
+  hands.forEach(([x, y], n) => {
+    const side = n ? 1 : -1;
+    const hand = between([side * 0.27 + hips, -0.86 + dip], [x, y + drop], grip);
+    arm([chest + side * 0.185 * player.wide, top + 0.07], hand, side);
+  });
+}
+
+function drawDrummer(ink, light) {
+  const { drummer, move, phase } = band;
+  const bob = (0.5 + 0.5 * Math.cos(phase * TAU)) * 0.03 * move;
+  const sway = Math.sin(phase * Math.PI) * 0.02 * move;
+  const kick = drums.kick.hit;
+  const snare = drums.snare.hit;
+  const hats = drums.hats.hit;
+  const shaker = ease(drummer.shaker);
+  const top = -1.2 + bob;
+
+  // Drum shells let some of the sun through
+  const drum = (x, y, wide, tall) => {
+    g.save();
+    g.fillStyle = light;
+    g.fillRect(x - wide, y, wide * 2, tall);
+    g.restore();
+    line(0.026, [x - wide, y], [x + wide, y], [x + wide, y + tall], [x - wide, y + tall], [x - wide, y - 0.012]);
+  };
+  const cymbal = (x, y, wide, tilt, floor) => {
+    line(0.016, [x, y], [x, floor - 0.2]);
+    line(0.016, [x - 0.13, 0], [x, floor - 0.24], [x + 0.13, 0]);
+    dot(x, y, wide, 0.014, tilt);
+    dot(x, y - 0.012, 0.035, 0.02, tilt);
+  };
+  const shake = (hit, speed) => hit * Math.sin(time * speed) * 0.12;
+  const gap = 0.028 * (1 - hats);
+  cymbal(-0.72, -0.86, 0.2, shake(hats, 50) * 0.3, 0);
+  dot(-0.72, -0.86 - gap, 0.2, 0.014);
+  cymbal(0.74, -1.16, 0.23, -0.16 + shake(snare * 0.6 + kick * 0.3, 34), 0);
+  drum(0.52, -0.62, 0.19, 0.4);
+  line(0.016, [0.35, 0], [0.35, -0.5]);
+  line(0.016, [0.69, 0], [0.69, -0.5]);
+
+  // Seated, one leg behind the bass drum and one out to the side
+  line(0.03, [0, -0.5], [0, 0]);
+  leg([sway + 0.06, -0.56], [0.34, 0], -1);
+  leg([sway - 0.06, -0.56], [-0.3, -kick * 0.02], 1);
+  jacket(sway, top, 0, -0.52, 0.86);
+  head(sway, top - 0.12 + bob * 0.6, sway * 2, 'bob', 0);
+
+  drum(-0.4, -0.7 + snare * 0.012, 0.17, 0.13);
+  line(0.016, [-0.4, -0.57], [-0.4, -0.18]);
+  line(0.016, [-0.53, 0], [-0.4, -0.22], [-0.27, 0]);
+  drum(0.18, -0.82, 0.14, 0.17);
+  // The bass drum jumps outwards on every kick
+  const round = 0.27 * (1 + kick * 0.07);
+  g.fillStyle = light;
+  dot(0, -0.27, round);
+  g.fillStyle = ink;
+  g.lineWidth = 0.034;
+  g.beginPath();
+  g.arc(0, -0.27, round, 0, TAU);
+  g.stroke();
+
+  // Sticks rest in the air and snap down as each drum is hit
+  const stick = (hand, tip) => line(0.017, between(hand, tip, -0.12), tip);
+  const hatHand = [-0.5, -1.0 - (1 - hats) * 0.1];
+  const hatTip = [-0.7, -0.88 - (1 - hats) * 0.2];
+  const snareHand = [-0.12, -0.84 - (1 - snare) * 0.14];
+  const snareTip = [-0.36, -0.72 - (1 - snare) * 0.34];
+  const shakeHand = [-0.36 + drummer.stroke * 0.05, -1.52 - drummer.stroke * 0.02];
+  const left = between(hatHand, shakeHand, shaker);
+  const right = between(snareHand, [0.24, -0.62], shaker);
+  if (shaker < 0.5) {
+    stick(left, hatTip);
+    stick(right, snareTip);
+  } else {
+    g.lineWidth = 0.028;
+    g.beginPath();
+    g.arc(left[0] - 0.05, left[1] - 0.12, 0.12, 0, TAU);
+    g.stroke();
+    for (let i = 0; i < 6; i++) dot(left[0] - 0.05 + Math.cos(i * 1.05) * 0.125, left[1] - 0.12 + Math.sin(i * 1.05) * 0.125, 0.026);
+  }
+  arm([sway - 0.16, top + 0.07], left, -1);
+  arm([sway + 0.16, top + 0.07], right, 1);
+}
+
+/* The scene */
+
+// Film grain, made once
+const grains = Array.from({ length: 3 }, () => {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 160;
+  const pen = tile.getContext('2d');
+  const dots = pen.createImageData(160, 160);
+  for (let i = 0; i < dots.data.length; i += 4) {
+    dots.data.fill(Math.random() < 0.5 ? 0 : 255, i, i + 3);
+    dots.data[i + 3] = Math.random() ** 2 * 20;
+  }
+  pen.putImageData(dots, 0, 0);
+  return tile;
+});
+
+function drawBand(dt) {
+  rehearse(dt);
+  const size = Math.min(height * 1.08, width * 1.3);
+  const cx = width / 2;
+  const cy = height * 0.47;
+  const floor = cy + size * 0.27;
+  const riser = cy + size * 0.222;
+  const metre = size * 0.1556;
+  const warm = 0.86 + sound.level * 0.12 + sound.beat * 0.05;
+  const tone = (t, amount) => `rgb(${mix(t).map((c) => Math.round(Math.min(255, c * amount))).join(' ')})`;
+  const ink = tone(0, 0.045);
+
+  const sky = g.createRadialGradient(cx, cy, size * 0.4, cx, cy, Math.max(size * 0.62, Math.hypot(width, height) * 0.56));
+  sky.addColorStop(0, tone(0.12, 0.5 * warm));
+  sky.addColorStop(0.35, tone(0.08, 0.36 * warm));
+  sky.addColorStop(1, tone(0, 0.13));
+  g.fillStyle = sky;
+  g.fillRect(0, 0, width, height);
+
+  // The sun's edge is torn like old print, and the sound ripples along it
+  const disc = (radius, rough) => {
+    g.beginPath();
+    for (let i = 0; i < 220; i++) {
+      const angle = (i / 220) * TAU;
+      const torn = Math.sin(i * 1.7) * Math.sin(i * 0.61 + 2) + Math.sin(i * 0.23) * 0.7;
+      const ripple = calm.matches ? 0 : wave[Math.min(i, 220 - i) * 9] * 0.012;
+      const r = radius * (1 + torn * rough + ripple);
+      g.lineTo(cx + Math.sin(angle) * r, cy - Math.cos(angle) * r);
+    }
+    g.closePath();
+    g.fill();
+  };
+  const radius = size * (0.415 + (calm.matches ? 0 : sound.bass * 0.01 + sound.beat * 0.004));
+  g.fillStyle = tone(0.14, 0.86 * warm);
+  disc(radius * 1.006, 0.004);
+  const sun = g.createLinearGradient(0, cy - radius, 0, cy + radius * 0.75);
+  sun.addColorStop(0, tone(0.72, 0.92 * warm));
+  sun.addColorStop(0.45, tone(0.58, 0.95 * warm));
+  sun.addColorStop(1, tone(0.2, 0.97 * warm));
+  g.fillStyle = sun;
+  disc(radius, 0.004);
+
+  // Hills far behind the stage
+  g.fillStyle = tone(0, 0.075);
+  g.beginPath();
+  g.moveTo(0, height);
+  for (let x = 0; x <= width + 6; x += 6) {
+    const at = (x - cx) / size;
+    const rough = Math.sin(at * 19 + 1) * 0.006 + Math.sin(at * 47) * 0.004 + Math.sin(at * 131) * 0.0018;
+    g.lineTo(x, cy + size * (0.282 - Math.min(0.02, Math.max(0, Math.abs(at) - 0.3) * 0.12) + rough));
+  }
+  g.lineTo(width, height);
+  g.fill();
+
+  g.lineCap = g.lineJoin = 'round';
+  const stand = (x, y, paint) => {
+    g.save();
+    g.translate(cx + x * size, y);
+    g.scale(metre, metre);
+    g.fillStyle = g.strokeStyle = ink;
+    paint();
+    g.restore();
+  };
+  stand(0.052, riser, () => drawDrummer(ink, tone(0.24, 0.8)));
+  g.fillStyle = ink;
+  g.fillRect(cx - size * 0.067, riser, size * 0.237, size * 0.06);
+  band.players.forEach((player, i) => stand(player.x, floor, () => drawPlayer(player, i)));
+  g.fillStyle = ink;
+  g.fillRect(cx - size * 0.29, floor, size * 0.58, height);
+  g.fillRect(0, cy + size * 0.297, width, height);
+
+  // Grain moves at the speed of old film
+  const frame = calm.matches ? 0 : Math.floor(time * 12);
+  g.save();
+  g.translate(-((frame * 67) % 160), -((frame * 41) % 160));
+  g.fillStyle = g.createPattern(grains[frame % 3], 'repeat');
+  g.fillRect(0, 0, width + 160, height + 160);
+  g.restore();
+}
+
+visuals.Band = { draw: drawBand, glow: 0 };

@@ -495,7 +495,7 @@ function drawFrame(dt) {
 /* Previews for the picker: a few frames of each visual with made-up music */
 
 function drawPreview(name, target) {
-  const kept = { width, height, g, time, travel, sinceRow, drive, steer, sound: { ...sound }, bands: bands.slice(), wave: wave.slice(), caps: caps.slice(), stars: stars.map((star) => ({ ...star })), terrain: terrain.map((row) => row.slice()) };
+  const kept = { width, height, g, time, travel, sinceRow, drive, steer, band, sound: { ...sound }, bands: bands.slice(), wave: wave.slice(), caps: caps.slice(), stars: stars.map((star) => ({ ...star })), terrain: terrain.map((row) => row.slice()) };
   width = 480;
   height = 360;
   g = target.getContext('2d');
@@ -504,6 +504,7 @@ function drawPreview(name, target) {
   travel = 2;
   drive = 40;
   steer = 0;
+  band = newBand();
   for (let i = 0; i < BANDS; i++) bands[i] = 0.34 + 0.24 * Math.sin(i * 0.33) + 0.16 * Math.sin(i * 1.1 + 1);
   for (let i = 0; i < wave.length; i++) wave[i] = 0.6 * Math.sin(i * 0.017) * Math.sin(i * 0.004);
   summarise();
@@ -511,7 +512,7 @@ function drawPreview(name, target) {
   if (name === 'Blocks') previewBlocks();
   else for (let i = 0; i < 40; i++) visuals[name].draw(name === 'Terrain' ? 0.05 : 0.02);
 
-  ({ width, height, g, time, travel, sinceRow, drive, steer } = kept);
+  ({ width, height, g, time, travel, sinceRow, drive, steer, band } = kept);
   Object.assign(sound, kept.sound);
   bands.set(kept.bands);
   wave.set(kept.wave);
