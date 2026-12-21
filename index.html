@@ -29,7 +29,7 @@
 	</main>
 
 	<section id="dock" aria-label="Controls">
-		<div id="player" class="row">
+		<div id="reveal"><div id="player" class="row">
 			<button type="button" data-do="previous" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM19 5v14L9.5 12z"/></svg></button>
 			<button type="button" id="play" data-do="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="iconPlay" d="M7 4.5v15L20 12z"/><path class="iconPause" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
 			<button type="button" data-do="next" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM5 5v14l9.5-7z"/></svg></button>
@@ -37,7 +37,7 @@
 			<input type="range" id="seek" min="0" max="1" step="any" value="0" aria-label="Position">
 			<span id="clock">0:00</span>
 			<label id="loudness">Volume <input type="range" id="volume" min="0" max="1" step="0.01" value="1"></label>
-		</div>
+		</div></div>
 		<div class="row spread">
 			<div id="visuals" class="row" role="group" aria-label="Visual"></div>
 			<div id="themes" class="row" role="group" aria-label="Colours"></div>

@@ -12,6 +12,7 @@ const sound = { bass: 0, mid: 0, treble: 0, level: 0, beat: 0, beats: 0 };
 
 let context;
 let analyser;
+let fader; // fades songs in and out
 let volume;
 let levels;
 let live; // { stream, node } while listening to a microphone or tab
@@ -29,13 +30,26 @@ function setUpAudio() {
     volume = context.createGain();
     volume.connect(context.destination);
 
+    fader = context.createGain();
+    fader.connect(analyser);
+    fader.connect(volume);
+
     // Volume comes after the analyser's branch, so turning it down keeps the visuals.
     // Live input only reaches the analyser, so a microphone can't feed back.
-    const song = context.createMediaElementSource(audio);
-    song.connect(analyser);
-    song.connect(volume);
+    context.createMediaElementSource(audio).connect(fader);
   }
   context.resume();
+}
+
+// Resolves when the fade is done
+function fadeSong(to, seconds) {
+  const now = context.currentTime;
+  const { gain } = fader;
+  const from = gain.value;
+  gain.cancelScheduledValues(now);
+  gain.setValueAtTime(from, now);
+  gain.linearRampToValueAtTime(to, now + seconds);
+  return new Promise((done) => { setTimeout(done, seconds * 1000); });
 }
 
 function startLive(stream) {
@@ -78,6 +92,7 @@ const average = (from, to) => {
 let bassTrend = 0;
 let biggestJump = 0;
 let sinceBeat = 0;
+let pretending = 0; // how much of the start screen's made-up wave is left
 
 function findBeat(dt) {
   let bass = 0;
@@ -98,6 +113,10 @@ function findBeat(dt) {
 function updateSound(dt) {
   analyser.getByteFrequencyData(levels);
   analyser.getFloatTimeDomainData(wave);
+  if (pretending > 0) {
+    pretending = Math.max(0, pretending - dt * 1.5);
+    for (let i = 0; i < wave.length; i++) wave[i] += (pretendWave(i, time) - wave[i]) * pretending;
+  }
   for (let i = 0; i < BANDS; i++) {
     const t = i / BANDS;
     // Treble is naturally quieter, so lift it a little
@@ -109,14 +128,15 @@ function updateSound(dt) {
   summarise();
 }
 
+const pretendWave = (i, t) => 0.16 * Math.sin(i * 0.012 + t) * Math.sin(i * 0.0031 - t * 0.7);
+
 // Gentle made-up movement for the start screen
 function pretendSound(t) {
   for (let i = 0; i < BANDS; i++) {
     bands[i] = 0.2 + 0.13 * Math.sin(i * 0.17 + t * 1.3) + 0.09 * Math.sin(i * 0.41 - t * 0.9);
   }
-  for (let i = 0; i < wave.length; i++) {
-    wave[i] = 0.16 * Math.sin(i * 0.012 + t) * Math.sin(i * 0.0031 - t * 0.7);
-  }
+  for (let i = 0; i < wave.length; i++) wave[i] = pretendWave(i, t);
+  pretending = 1;
   summarise();
 }
 

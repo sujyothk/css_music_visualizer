@@ -11,9 +11,7 @@ body {
 }
 
 #canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
-canvas, #stage { transition: opacity 0.6s; }
-.start canvas, .start #stage { opacity: 0.5; }
-[hidden], .start #player { display: none !important; }
+[hidden] { display: none !important; }
 
 /* Controls */
 
@@ -29,6 +27,7 @@ button, select {
   color: inherit;
   font: inherit;
   cursor: pointer;
+  transition: background-color 0.25s, border-color 0.25s, color 0.25s, opacity 0.25s;
 }
 select option { background: #16161c; }
 button:hover:not(:disabled), select:hover { background: #ffffff2b; }
@@ -58,6 +57,12 @@ input[type='range'] { height: 24px; margin: 0; accent-color: var(--accent); curs
 .idle { cursor: none; }
 .idle #dock { opacity: 0; translate: 0 16px; pointer-events: none; }
 
+/* The player slides open when the first song starts */
+#reveal { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.6s, margin 0.6s, opacity 0.6s, visibility 0.6s; }
+#player { min-height: 0; }
+.start #reveal { grid-template-rows: 0fr; margin-bottom: -12px; opacity: 0; visibility: hidden; }
+.start #player { overflow: hidden; }
+
 #player button { display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border-radius: 50%; }
 #player svg { width: 22px; fill: currentColor; }
 .iconPause, .playing .iconPlay { display: none; }
@@ -70,7 +75,8 @@ input[type='range'] { height: 24px; margin: 0; accent-color: var(--accent); curs
 
 #themes button { width: 38px; padding: 0; border: 2px solid transparent; border-radius: 50%; background-clip: padding-box; }
 #themes [aria-pressed='true'] { border-color: #fff; }
-#alignment { margin-left: auto; }
+#alignment { margin-left: auto; transition: opacity 0.4s, visibility 0.4s; }
+.away { opacity: 0; visibility: hidden; }
 #record[aria-pressed='true'] { border-color: #ff4040; background: #d01f1f; color: #fff; }
 
 /* Start screen */
@@ -87,7 +93,8 @@ input[type='range'] { height: 24px; margin: 0; accent-color: var(--accent); curs
   text-align: center;
   text-shadow: 0 2px 24px #000;
 }
-body:not(.start) #intro { display: none; }
+#intro { transition: opacity 0.6s, scale 0.6s, visibility 0.6s; }
+body:not(.start) #intro { opacity: 0; scale: 1.06; visibility: hidden; }
 #intro h1 { margin: 0; font-size: clamp(38px, 8.5vw, 92px); font-weight: 850; line-height: 1; letter-spacing: -0.035em; }
 #intro .row { justify-content: center; }
 #intro button { min-height: 48px; padding: 10px 22px; border-radius: 24px; background-color: #1b1b22; font-size: 17px; }
@@ -110,7 +117,8 @@ body:not(.start) #intro { display: none; }
   translate: -50% 0;
   overflow-wrap: anywhere;
 }
-#message:empty { display: none; }
+#message { transition: opacity 0.3s; }
+#message:empty { opacity: 0; padding: 0; }
 
 .dropping::after {
   content: 'Drop to play';
@@ -139,7 +147,6 @@ body:not(.start) #intro { display: none; }
   perspective: 1400px;
   pointer-events: none;
 }
-.showBlocks #stage { display: grid; }
 #blocks {
   display: grid;
   grid-template-columns: repeat(9, var(--size));
@@ -186,4 +193,8 @@ body:not(.start) #intro { display: none; }
   #intro h1 { font-size: 34px; }
   #intro p { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { #dock { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .idle #dock { translate: none; }
+  body:not(.start) #intro { scale: none; }
+  #reveal { transition: none; }
+}

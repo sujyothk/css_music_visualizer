@@ -2,9 +2,10 @@
 
 const canvas = document.getElementById('canvas');
 const screen2d = canvas.getContext('2d');
-// Visuals draw on `scene`, which keeps its trails. The page shows scene + glow.
-const scene = document.createElement('canvas');
-const g = scene.getContext('2d');
+// Each visual draws on its own layer, which keeps its trails. While one visual fades into
+// another, both layers stay alive and are added together. `g` is the layer being drawn.
+const layers = new Map(); // name: { g, weight }
+let g;
 const glow = document.createElement('canvas');
 const glow2d = glow.getContext('2d');
 
@@ -24,7 +25,8 @@ const themes = {
   Aurora: [[36, 255, 148], [52, 156, 255], [196, 92, 255]],
   Mono: [[255, 255, 255], [176, 188, 214], [112, 124, 156]],
 };
-let palette = themes.Ember;
+let theme = 'Ember';
+const palette = themes.Ember.map((stop) => [...stop]); // moves towards the chosen theme
 
 function mix(t) {
   const at = Math.max(0, Math.min(1, t)) * (palette.length - 1);
@@ -50,35 +52,41 @@ function group(i, count) {
 
 /* Bars */
 
+// Where the bars grow from: 0 is left or top, 0.5 the middle, 1 right or bottom
+const PLACES = { left: 0, top: 0, middle: 0.5, right: 1, bottom: 1 };
 const align = { x: 'middle', y: 'middle' };
+const origin = { x: 0.5, y: 0.5 }; // moves towards `align`
+const originSpeed = { x: 0, y: 0 };
 const caps = new Float32Array(BANDS);
 
 function drawBars(dt) {
   fadeScene(0.45);
-  const mirrored = align.x === 'middle';
-  const span = mirrored ? width / 2 : width;
-  const count = Math.max(24, Math.min(BANDS, Math.floor(span / 8)));
-  const step = span / count;
-  const bar = Math.max(1, step - 2);
-  const tallest = height * (align.y === 'middle' ? 0.8 : 0.7);
+  const count = Math.max(24, Math.min(BANDS, Math.floor(width / 16)));
+  const tallest = height * (0.8 - 0.2 * Math.abs(origin.y - 0.5));
+  // One set of bars runs right from the origin and one runs left. Each fills the space on
+  // its side, so sliding the origin to an edge squeezes one set away.
+  const sides = [[1, (1 - origin.x) * width], [-1, origin.x * width]];
 
   for (let i = 0; i < count; i++) {
     const level = group(i, count);
     caps[i] = Math.max(level, caps[i] - dt * 0.45);
     const tall = level * tallest;
     const cap = caps[i] * tallest;
-    let y = 0;
-    if (align.y === 'middle') y = (height - tall) / 2;
-    if (align.y === 'bottom') y = height - tall;
+    const capTop = (height - cap) * origin.y;
 
-    const left = align.x === 'right' ? width - (i + 1) * step : (mirrored ? span : 0) + i * step;
-    for (const x of mirrored ? [left, width - left - bar] : [left]) {
+    for (const [direction, span] of sides) {
+      const step = span / count;
+      if (step < 0.4) continue;
+      const bar = step - Math.min(2, step * 0.3);
+      const from = origin.x * width + direction * i * step;
+      const x = direction > 0 ? from : from - bar;
       g.fillStyle = color(i / count, 0.35 + level * 0.65);
-      g.fillRect(x, y, bar, tall);
+      g.fillRect(x, (height - tall) * origin.y, bar, tall);
       if (cap < 2) continue;
-      g.fillStyle = color(i / count + 0.25, 0.9);
-      if (align.y !== 'bottom') g.fillRect(x, align.y === 'top' ? cap + 3 : (height + cap) / 2 + 3, bar, 2);
-      if (align.y !== 'top') g.fillRect(x, align.y === 'bottom' ? height - cap - 5 : (height - cap) / 2 - 5, bar, 2);
+      g.fillStyle = color(i / count + 0.25, 0.9 * Math.min(1, origin.y * 2));
+      g.fillRect(x, capTop - 5, bar, 2);
+      g.fillStyle = color(i / count + 0.25, 0.9 * Math.min(1, (1 - origin.y) * 2));
+      g.fillRect(x, capTop + cap + 3, bar, 2);
     }
   }
 }
@@ -157,7 +165,7 @@ let sinceRow = 0;
 
 function drawTerrain(dt) {
   fadeScene(1);
-  const rowTime = 0.055;
+  const rowTime = 0.1; // any faster and the lines seem to flicker
   sinceRow += dt;
   if (sinceRow >= rowTime) {
     sinceRow %= rowTime;
@@ -183,12 +191,14 @@ function drawTerrain(dt) {
     const near = (1 - depth) ** 2.2;
     const y = horizon + (height * 1.04 - horizon) * near;
     const half = width * (0.42 + near * 0.62);
+    // New rows start flat below the screen and rise as they move away, so none pop into view
+    const grown = ease(Math.min(1, (r + sinceRow / rowTime) / 5));
     g.beginPath();
     g.moveTo(width / 2 - half, height + 9);
     for (let i = -BANDS + 1; i < BANDS; i += 2) {
       const band = Math.abs(i);
       // Bass in the middle, kept low there so the sun stays visible
-      const rise = terrain[r][band] * height * (0.05 + near * 0.24) * (0.45 + (band / BANDS) * 0.9);
+      const rise = terrain[r][band] * height * (0.05 + near * 0.24) * (0.45 + (band / BANDS) * 0.9) * grown;
       g.lineTo(width / 2 + (i / (BANDS - 1)) * half, y - rise);
     }
     g.lineTo(width / 2 + half, height + 9);
@@ -241,7 +251,7 @@ function drawWarp(dt) {
   g.restore();
 }
 
-/* Kaleidoscope: a WebGL shader, copied onto the scene so it can be recorded too */
+/* Kaleidoscope: a WebGL shader, copied onto its layer so it can be recorded too */
 
 const FRAGMENT = `
 precision highp float;
@@ -324,6 +334,7 @@ const drawKaleidoscope = makeKaleidoscope();
 /* Blocks: no canvas here, just HTML elements and CSS 3D transforms */
 
 const GRID = 9;
+const stage = document.getElementById('stage');
 const city = document.getElementById('blocks');
 const blocks = [];
 for (let y = 0; y < GRID; y++) {
@@ -365,26 +376,111 @@ const visuals = {
   Blocks: { draw: drawBlocks, glow: 0 },
 };
 let visual = 'Bars';
+let fadeTime = 0.9; // seconds to change visual
+let brightness = 0.5; // the start screen is dimmed behind its text
+
+const ease = (t) => t * t * (3 - 2 * t);
+const near = (from, to, amount, close) => (Math.abs(to - from) < close ? to : from + (to - from) * amount);
+
+function sizeLayer(layer) {
+  layer.canvas.width = canvas.width;
+  layer.canvas.height = canvas.height;
+  layer.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+}
+
+function showVisual(name, seconds = 0.9) {
+  fadeTime = seconds;
+  visual = name;
+  if (layers.has(name)) return; // still fading out, so just bring it back
+  const layer = document.createElement('canvas').getContext('2d');
+  sizeLayer(layer);
+  layers.set(name, { g: layer, weight: layers.size ? 0 : 1 });
+}
+
+// Moves everything that is mid-change one step closer. Returns true once nothing is left.
+let settled = false;
+function settle(dt, dimmed) {
+  settled = true;
+  for (const [name, layer] of layers) {
+    const goal = name === visual ? 1 : 0;
+    const change = dt / fadeTime;
+    layer.weight = goal ? Math.min(1, layer.weight + change) : Math.max(0, layer.weight - change);
+    if (layer.weight !== goal) settled = false;
+    else if (!goal) layers.delete(name);
+  }
+
+  let recolored = false;
+  palette.forEach((stop, i) => stop.forEach((from, c) => {
+    const to = themes[theme][i][c];
+    if (from === to) return;
+    stop[c] = near(from, to, 1 - Math.exp(-dt * 5), 0.5);
+    recolored = true;
+  }));
+  if (recolored) {
+    settled = false;
+    paintBlocks();
+    document.body.style.setProperty('--accent', color(0));
+  }
+
+  for (const axis of ['x', 'y']) {
+    const to = PLACES[align[axis]];
+    if (origin[axis] === to) continue;
+    // A soft spring: speeds up, slows down, and copes with a change of direction
+    originSpeed[axis] += ((to - origin[axis]) * 45 - originSpeed[axis] * 13.4) * dt;
+    origin[axis] += originSpeed[axis] * dt;
+    settled = false;
+    if (Math.abs(to - origin[axis]) < 0.0005 && Math.abs(originSpeed[axis]) < 0.01) {
+      origin[axis] = to;
+      originSpeed[axis] = 0;
+    }
+  }
+
+  const bright = dimmed ? 0.5 : 1;
+  if (brightness !== bright) {
+    brightness = near(brightness, bright, 1 - Math.exp(-dt * 4), 0.005);
+    settled = false;
+  }
+  canvas.style.opacity = brightness;
+}
 
 function drawFrame(dt) {
   time += dt;
   travel += dt * (calm.matches ? 0.25 : 0.4 + sound.level * 2.2 + sound.beat * 0.8);
-  visuals[visual].draw(dt);
-
   const w = canvas.width;
   const h = canvas.height;
-  const zoom = 1 + sound.beat * 0.018;
-  screen2d.setTransform(zoom, 0, 0, zoom, (w * (1 - zoom)) / 2, (h * (1 - zoom)) / 2);
-  screen2d.drawImage(scene, 0, 0);
-  if (visuals[visual].glow) {
-    // Shrinking and stretching the picture is a very cheap blur
-    glow2d.drawImage(scene, 0, 0, glow.width, glow.height);
-    screen2d.globalCompositeOperation = 'lighter';
-    screen2d.globalAlpha = visuals[visual].glow * (0.7 + sound.beat * 0.3);
-    screen2d.drawImage(glow, 0, 0, w, h);
-    screen2d.globalAlpha = 1;
-    screen2d.globalCompositeOperation = 'source-over';
+  const zoomTo = (zoom) => screen2d.setTransform(zoom, 0, 0, zoom, (w * (1 - zoom)) / 2, (h * (1 - zoom)) / 2);
+
+  screen2d.setTransform(1, 0, 0, 1, 0, 0);
+  screen2d.globalCompositeOperation = 'source-over';
+  screen2d.globalAlpha = 1;
+  screen2d.fillStyle = '#000';
+  screen2d.fillRect(0, 0, w, h);
+  glow2d.globalCompositeOperation = 'source-over';
+  glow2d.globalAlpha = 1;
+  glow2d.fillRect(0, 0, glow.width, glow.height);
+
+  // Adding layers whose weights total 1 keeps the brightness steady through a change
+  screen2d.globalCompositeOperation = glow2d.globalCompositeOperation = 'lighter';
+  for (const [name, layer] of layers) {
+    g = layer.g;
+    visuals[name].draw(dt);
+    const shown = ease(layer.weight);
+    zoomTo(1 + sound.beat * 0.018 + (calm.matches ? 0 : (1 - shown) * 0.08));
+    screen2d.globalAlpha = shown;
+    screen2d.drawImage(g.canvas, 0, 0);
+    if (visuals[name].glow) {
+      // Shrinking and stretching the picture is a very cheap blur
+      glow2d.globalAlpha = shown * visuals[name].glow;
+      glow2d.drawImage(g.canvas, 0, 0, glow.width, glow.height);
+    }
   }
+  zoomTo(1 + sound.beat * 0.018);
+  screen2d.globalAlpha = 0.7 + sound.beat * 0.3;
+  screen2d.drawImage(glow, 0, 0, w, h);
+
+  const blocksShown = ease(layers.get('Blocks')?.weight || 0);
+  stage.style.display = blocksShown ? 'grid' : 'none';
+  stage.style.opacity = blocksShown * brightness;
 }
 
 function resizeCanvas() {
@@ -392,12 +488,16 @@ function resizeCanvas() {
   height = window.innerHeight;
   // Sharp on dense screens, but never more pixels than a laptop can fill smoothly
   const scale = Math.min(window.devicePixelRatio || 1, Math.max(1, Math.sqrt(3.2e6 / (width * height))));
-  for (const target of [canvas, scene]) {
-    // Video encoders need even sizes
-    target.width = Math.round((width * scale) / 2) * 2;
-    target.height = Math.round((height * scale) / 2) * 2;
-  }
+  // Video encoders need even sizes
+  canvas.width = Math.round((width * scale) / 2) * 2;
+  canvas.height = Math.round((height * scale) / 2) * 2;
   glow.width = Math.ceil(width / 14);
   glow.height = Math.ceil(height / 14);
-  g.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+  for (const layer of layers.values()) {
+    // Resizing wipes a canvas, so carry the picture over
+    const old = layer.g.canvas;
+    layer.g = document.createElement('canvas').getContext('2d');
+    sizeLayer(layer.g);
+    layer.g.drawImage(old, 0, 0, width, height);
+  }
 }

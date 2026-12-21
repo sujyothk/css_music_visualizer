@@ -9,6 +9,9 @@ let current = -1;
 let songUrl;
 let message;
 let recorder;
+let request = 0; // counts song changes, so a newer one can cancel an older one
+let switching = false;
+let pausing = false;
 let auto = false;
 let lastSwitch = 0; // the beat and time of the last automatic switch
 let lastSwitchTime = 0;
@@ -34,6 +37,7 @@ function save(changes) {
 
 function begin(title) {
   page.classList.remove('start');
+  if ($('title').textContent !== title) $('title').animate({ opacity: [0, 1] }, 400);
   $('title').textContent = title;
   $('title').title = title;
   document.title = `${title} · Music Visualizer`;
@@ -52,14 +56,21 @@ async function playSong(index) {
   setUpAudio();
   endLive();
   current = index;
+  begin(songs.length > 1 ? `${index + 1}/${songs.length} ${song.name}` : song.name);
+  const mine = ++request;
+  switching = true;
+  pausing = false;
+  if (!audio.paused) await fadeSong(0, 0.25);
+  if (mine !== request) return; // another song was chosen during the fade
   if (songUrl) URL.revokeObjectURL(songUrl);
   songUrl = URL.createObjectURL(song.file);
   audio.src = songUrl;
-  begin(songs.length > 1 ? `${index + 1}/${songs.length} ${song.name}` : song.name);
+  switching = false;
+  fadeSong(1, 0.25);
   try {
     await audio.play();
   } catch (error) {
-    if (current !== index) return; // another song was chosen before this one started
+    if (mine !== request) return;
     if (error.name === 'NotAllowedError') say('Ready. Press play.');
     if (error.name === 'NotSupportedError') {
       say(`Your browser can't play ${song.file.name || song.name}.`);
@@ -74,13 +85,19 @@ function step(by) {
   else if (songs.length) playSong((current + by + songs.length) % songs.length);
 }
 
-function togglePlay() {
-  if (live) return;
-  if (!audio.src) return;
-  if (audio.paused) {
-    setUpAudio();
+async function togglePlay() {
+  if (live || switching || !audio.src) return;
+  setUpAudio();
+  if (audio.paused || pausing) {
+    pausing = false;
+    fadeSong(1, 0.2);
     audio.play().catch(() => {});
-  } else audio.pause();
+    return;
+  }
+  pausing = true;
+  await fadeSong(0, 0.2);
+  if (pausing) audio.pause(); // unless play was pressed during the fade
+  pausing = false;
 }
 
 async function playDemo() {
@@ -125,6 +142,10 @@ async function listen(kind) {
     say('That share had no sound. Pick a tab and turn on "Share tab audio".', 8);
     return;
   }
+  request++; // cancels a song that is still fading in
+  switching = pausing = false;
+  setUpAudio();
+  if (!audio.paused) await fadeSong(0, 0.2);
   audio.pause();
   endLive();
   startLive(stream);
@@ -140,15 +161,13 @@ function press(group, chosen) {
   for (const button of $(group).children) button.setAttribute('aria-pressed', String(button.dataset.name === chosen));
 }
 
-function setVisual(name) {
+function setVisual(name, seconds) {
   if (!visuals[name] || (recorder && name === 'Blocks')) return;
-  visual = name;
+  showVisual(name, seconds);
   press('visuals', name);
-  page.classList.toggle('showBlocks', name === 'Blocks');
-  $('alignment').hidden = name !== 'Bars';
+  $('alignment').classList.toggle('away', name !== 'Bars');
   $('record').disabled = !canRecord || name === 'Blocks';
   $('record').title = name === 'Blocks' ? 'Blocks is made of page elements, so it can\'t be recorded' : '';
-  fadeScene(1);
   lastSwitch = sound.beats;
   lastSwitchTime = time;
   save({ visual: name });
@@ -157,20 +176,18 @@ function setVisual(name) {
 
 function setTheme(name) {
   if (!themes[name]) return;
-  palette = themes[name];
+  theme = name;
   press('themes', name);
-  page.style.setProperty('--accent', color(0));
-  paintBlocks();
   save({ theme: name });
   wake();
 }
 
 const following = (list, name) => list[(list.indexOf(name) + 1) % list.length];
 
-function nextVisual() {
+function nextVisual(seconds) {
   let name = following(Object.keys(visuals), visual);
   if (recorder && name === 'Blocks') name = following(Object.keys(visuals), name);
-  setVisual(name);
+  setVisual(name, seconds);
 }
 
 function setAuto(on) {
@@ -231,13 +248,14 @@ function animate(now) {
   const waiting = page.classList.contains('start');
   if (waiting) pretendSound(time);
   else if (analyser) updateSound(dt);
+  settle(dt, waiting);
   drawFrame(dt);
 
-  if (auto && isPlaying() && (sound.beats - lastSwitch >= 32 || time - lastSwitchTime > 20)) nextVisual();
+  if (auto && isPlaying() && (sound.beats - lastSwitch >= 32 || time - lastSwitchTime > 20)) nextVisual(2);
 
   // Rest once the picture has settled, and until something changes
   quiet = isPlaying() || recorder || sound.level > 0.004 ? 0 : quiet + dt;
-  const rest = waiting ? calm.matches : quiet > 1.2;
+  const rest = settled && (waiting ? calm.matches : quiet > 1.2);
   frame = rest ? 0 : requestAnimationFrame(animate);
 }
 
@@ -280,7 +298,7 @@ for (const type of ['play', 'pause']) {
   });
 }
 audio.addEventListener('ended', () => {
-  if (songs.length) playSong((current + 1) % songs.length);
+  if (songs.length && !switching) playSong((current + 1) % songs.length);
 });
 
 /* Input */
@@ -313,16 +331,17 @@ $('volume').addEventListener('input', (event) => {
   applyVolume();
 });
 function applyVolume() {
-  if (volume) volume.gain.value = settings.volume ** 2; // closer to how loudness is heard
+  // Squared, which is closer to how loudness is heard
+  volume?.gain.setTargetAtTime(settings.volume ** 2, context.currentTime, 0.03);
 }
 audio.addEventListener('play', applyVolume);
 
 for (const [id, axis] of [['alignX', 'x'], ['alignY', 'y']]) {
-  $(id).value = align[axis] = settings[axis];
+  $(id).value = align[axis] = settings[axis] in PLACES ? settings[axis] : 'middle';
+  origin[axis] = PLACES[align[axis]];
   $(id).addEventListener('change', (event) => {
     align[axis] = event.target.value;
     save({ [axis]: event.target.value });
-    fadeScene(1);
     wake();
   });
 }
@@ -331,7 +350,7 @@ const keys = {
   ' ': togglePlay,
   n: () => step(1),
   p: () => step(-1),
-  v: nextVisual,
+  v: () => nextVisual(),
   c: () => setTheme(following(Object.keys(themes), settings.theme)),
   a: actions.auto,
   r: toggleRecording,
@@ -399,5 +418,8 @@ for (const button of document.querySelectorAll('[data-do="mic"]')) button.hidden
 
 resizeCanvas();
 setTheme(themes[settings.theme] ? settings.theme : 'Ember');
+themes[theme].forEach((stop, i) => { palette[i] = [...stop]; }); // no blending on the first load
+page.style.setProperty('--accent', color(0));
+paintBlocks();
 setVisual(visuals[settings.visual] ? settings.visual : 'Bars');
 updatePlayer();
