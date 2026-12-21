@@ -1,6 +1,6 @@
 # CSS Music Visualizer
 
-Play a song from your device and watch it move. Try it [here](https://sujyoth.github.io/css_music_visualizer/).
+Play a song from your device and watch it move. Try it [here](https://sujyothk.github.io/css_music_visualizer/).
 
 - Choose a song or drop one on the page. It is never uploaded.
 - Line the bars up with any side of the screen, or the middle.
