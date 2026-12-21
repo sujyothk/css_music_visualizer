@@ -2,40 +2,58 @@
 <html lang="en">
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<title>Music Visualizer</title>
-	<meta name="description" content="Play a song from your device and watch it move.">
+	<meta name="description" content="Play a song and watch it move. Seven visuals, right in your browser.">
+	<meta name="theme-color" content="#000000">
 	<link rel="stylesheet" href="style.css">
+	<script src="audio.js" defer></script>
+	<script src="visuals.js" defer></script>
 	<script src="script.js" defer></script>
 </head>
-<body>
+<body class="start">
 	<canvas id="canvas" aria-hidden="true"></canvas>
-	<div id="controls">
-		<div id="container">
-			<label class="button">
-				Choose a song
-				<input type="file" id="audio_file" accept="audio/*">
-			</label>
-			<label>
-				Horizontal
-				<select id="hor_align">
-					<option value="left">Left</option>
-					<option value="middle" selected>Middle</option>
-					<option value="right">Right</option>
-				</select>
-			</label>
-			<label>
-				Vertical
-				<select id="vert_align">
-					<option value="top">Top</option>
-					<option value="middle" selected>Middle</option>
-					<option value="bottom">Bottom</option>
-				</select>
-			</label>
-			<button type="button" id="fullscreen" class="button">Full screen</button>
+	<div id="stage" aria-hidden="true"><div id="blocks"></div></div>
+	<audio id="audio"></audio>
+	<input type="file" id="files" accept="audio/*" multiple hidden>
+
+	<main id="intro">
+		<h1>Drop a song.<br>Watch it move.</h1>
+		<div class="row">
+			<button type="button" class="primary" data-do="choose">Choose songs</button>
+			<button type="button" data-do="demo">Play the demo</button>
+			<button type="button" data-do="mic">Use microphone</button>
 		</div>
-		<p id="message" role="status">Choose a song, or drop one here. It stays on your device.</p>
-		<audio id="audio" controls></audio>
-	</div>
+		<p>Everything stays on your device.</p>
+	</main>
+
+	<section id="dock" aria-label="Controls">
+		<div id="player" class="row">
+			<button type="button" data-do="previous" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM19 5v14L9.5 12z"/></svg></button>
+			<button type="button" id="play" data-do="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="iconPlay" d="M7 4.5v15L20 12z"/><path class="iconPause" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
+			<button type="button" data-do="next" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM5 5v14l9.5-7z"/></svg></button>
+			<span id="title"></span>
+			<input type="range" id="seek" min="0" max="1" step="any" value="0" aria-label="Position">
+			<span id="clock">0:00</span>
+			<label id="loudness">Volume <input type="range" id="volume" min="0" max="1" step="0.01" value="1"></label>
+		</div>
+		<div class="row spread">
+			<div id="visuals" class="row" role="group" aria-label="Visual"></div>
+			<div id="themes" class="row" role="group" aria-label="Colours"></div>
+		</div>
+		<div id="actions" class="row">
+			<button type="button" data-do="choose">Add songs</button>
+			<button type="button" data-do="mic" id="mic" aria-pressed="false">Microphone</button>
+			<button type="button" data-do="tab" id="tab" aria-pressed="false">Tab audio</button>
+			<button type="button" data-do="auto" id="auto" aria-pressed="false">Auto switch</button>
+			<button type="button" data-do="record" id="record" aria-pressed="false">Record</button>
+			<button type="button" data-do="fullscreen" id="fullscreen">Full screen</button>
+			<span id="alignment" class="row">
+				<label>Across <select id="alignX"><option value="left">Left</option><option value="middle">Middle</option><option value="right">Right</option></select></label>
+				<label>Up and down <select id="alignY"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
+			</span>
+		</div>
+	</section>
+	<p id="message" role="status"></p>
 </body>
 </html>

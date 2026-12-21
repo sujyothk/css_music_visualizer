@@ -1,178 +1,403 @@
-const $ = (id) => document.getElementById(id);
-const audio = $('audio');
-const canvas = $('canvas');
-const ctx = canvas.getContext('2d');
-const horAlign = $('hor_align');
-const vertAlign = $('vert_align');
+// The page itself: controls, song queue, recording and the animation loop.
 
-const MIN_HZ = 40;
-const MAX_HZ = 14000;
+const $ = (id) => document.getElementById(id);
+const page = document.body;
 const HIDE_AFTER = 2500; // ms without input before the controls fade
 
-let context;
-let analyser;
-let levels;
+let songs = []; // { name, file }
+let current = -1;
 let songUrl;
-let frame = 0;
+let message;
+let recorder;
+let auto = false;
+let lastSwitch = 0; // the beat and time of the last automatic switch
+let lastSwitchTime = 0;
 
-/* Audio */
+const isPlaying = () => !audio.paused || Boolean(live);
 
-// An audio element can only be connected once, so every song shares this setup.
-function setUpAudio() {
-  if (context) return;
-  context = new AudioContext();
-  analyser = context.createAnalyser();
-  analyser.fftSize = 4096;
-  levels = new Uint8Array(analyser.frequencyBinCount);
-  context.createMediaElementSource(audio).connect(analyser);
-  analyser.connect(context.destination);
+function say(text, seconds = 5) {
+  $('message').textContent = text;
+  clearTimeout(message);
+  message = setTimeout(() => { $('message').textContent = ''; }, seconds * 1000);
 }
 
-async function playSong(file) {
-  if (!file) return;
+/* Remembered settings. Storage can be blocked, which is fine. */
+
+const settings = { visual: 'Bars', theme: 'Ember', x: 'middle', y: 'middle', volume: 1 };
+try { Object.assign(settings, JSON.parse(localStorage.getItem('visualizer'))); } catch {}
+function save(changes) {
+  Object.assign(settings, changes);
+  try { localStorage.setItem('visualizer', JSON.stringify(settings)); } catch {}
+}
+
+/* Songs */
+
+function begin(title) {
+  page.classList.remove('start');
+  $('title').textContent = title;
+  $('title').title = title;
+  document.title = `${title} · Music Visualizer`;
+}
+
+function addSongs(files) {
+  const added = [...files].map((file) => ({ name: file.name.replace(/\.[^.]+$/, ''), file }));
+  if (!added.length) return;
+  songs.push(...added);
+  playSong(songs.length - added.length);
+}
+
+async function playSong(index) {
+  const song = songs[index];
+  if (!song) return;
   setUpAudio();
+  endLive();
+  current = index;
   if (songUrl) URL.revokeObjectURL(songUrl);
-  songUrl = URL.createObjectURL(file);
+  songUrl = URL.createObjectURL(song.file);
   audio.src = songUrl;
-  $('message').textContent = file.name;
+  begin(songs.length > 1 ? `${index + 1}/${songs.length} ${song.name}` : song.name);
   try {
     await audio.play();
   } catch (error) {
-    // AbortError only means another song was chosen before this one started
+    if (current !== index) return; // another song was chosen before this one started
+    if (error.name === 'NotAllowedError') say('Ready. Press play.');
     if (error.name === 'NotSupportedError') {
-      $('message').textContent = `Your browser can't play ${file.name}.`;
-    } else if (error.name === 'NotAllowedError') {
-      $('message').textContent = `${file.name} is ready. Press play.`;
+      say(`Your browser can't play ${song.file.name || song.name}.`);
+      songs.splice(index, 1);
+      if (songs[index]) playSong(index);
     }
   }
 }
 
-// Loudest level (0 to 1) between two frequencies, so narrow peaks are never skipped
-function levelBetween(fromHz, toHz) {
-  const from = (fromHz * analyser.fftSize) / context.sampleRate;
-  const to = (toHz * analyser.fftSize) / context.sampleRate;
-  // Bass bars are narrower than one reading, so blend between the nearest two
-  const i = Math.floor(from);
-  const low = levels[i] || 0;
-  let peak = low + ((levels[i + 1] || 0) - low) * (from - i);
-  for (let n = Math.ceil(from); n < to; n++) peak = Math.max(peak, levels[n] || 0);
-  return peak / 255;
+function step(by) {
+  if (by < 0 && audio.currentTime > 3) audio.currentTime = 0;
+  else if (songs.length) playSong((current + by + songs.length) % songs.length);
 }
 
-/* Drawing */
+function togglePlay() {
+  if (live) return;
+  if (!audio.src) return;
+  if (audio.paused) {
+    setUpAudio();
+    audio.play().catch(() => {});
+  } else audio.pause();
+}
 
-const hzAt = (t) => MIN_HZ * (MAX_HZ / MIN_HZ) ** t;
-
-function draw() {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  ctx.clearRect(0, 0, width, height);
-  if (!analyser) return false;
-
-  analyser.getByteFrequencyData(levels);
-  const mirrored = horAlign.value === 'middle';
-  const span = mirrored ? width / 2 : width;
-  const count = Math.max(24, Math.min(128, Math.floor(span / 7)));
-  const step = span / count;
-  const barWidth = Math.max(1, step - 1);
-  const maxHeight = height * (vertAlign.value === 'middle' ? 0.8 : 0.7);
-  let moving = false;
-
-  for (let i = 0; i < count; i++) {
-    const t = i / count;
-    // Equal steps in pitch, so bass and treble get a fair share of the bars
-    const level = levelBetween(hzAt(t), hzAt(t + 1 / count));
-    if (level === 0) continue;
-    moving = true;
-
-    const barHeight = level ** 1.5 * maxHeight;
-    let y = 0;
-    if (vertAlign.value === 'middle') y = (height - barHeight) / 2;
-    if (vertAlign.value === 'bottom') y = height - barHeight;
-
-    ctx.fillStyle = `rgb(${level * 255 + 25 * t}, ${250 * t}, 50)`;
-    const offset = i * step;
-    if (mirrored) {
-      ctx.fillRect(span + offset, y, barWidth, barHeight);
-      ctx.fillRect(span - offset - step, y, barWidth, barHeight);
-    } else {
-      ctx.fillRect(horAlign.value === 'left' ? offset : width - offset - step, y, barWidth, barHeight);
-    }
+async function playDemo() {
+  const existing = songs.findIndex((song) => song.demo);
+  if (existing >= 0) return playSong(existing);
+  setUpAudio(); // must happen during the click
+  const buttons = document.querySelectorAll('[data-do="demo"]');
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    songs.push({ name: 'Demo track', file: await makeDemo(), demo: true });
+    playSong(songs.length - 1);
+  } finally {
+    buttons.forEach((button) => { button.disabled = false; });
   }
-  return moving;
 }
 
-// Runs while there is something to show, then stops until the next play
-function animate() {
-  const moving = draw();
-  frame = moving || !audio.paused ? requestAnimationFrame(animate) : 0;
+/* Microphone and tab audio */
+
+function endLive() {
+  stopLive();
+  for (const id of ['mic', 'tab']) $(id).setAttribute('aria-pressed', 'false');
+  updatePlayer();
 }
 
-function start() {
-  if (!frame) frame = requestAnimationFrame(animate);
+async function listen(kind) {
+  if ($(kind).getAttribute('aria-pressed') === 'true') {
+    endLive();
+    begin(songs[current]?.name || 'Stopped listening');
+    return;
+  }
+  let stream;
+  try {
+    stream = kind === 'mic'
+      ? await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+      : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+  } catch {
+    say(kind === 'mic' ? 'Allow the microphone in your browser to use it.' : 'No tab was shared.');
+    return;
+  }
+  if (!stream.getAudioTracks().length) {
+    stream.getTracks().forEach((track) => track.stop());
+    say('That share had no sound. Pick a tab and turn on "Share tab audio".', 8);
+    return;
+  }
+  audio.pause();
+  endLive();
+  startLive(stream);
+  $(kind).setAttribute('aria-pressed', 'true');
+  begin(kind === 'mic' ? 'Listening to your microphone' : 'Listening to a tab');
+  stream.getTracks().forEach((track) => track.addEventListener('ended', () => { if (live?.stream === stream) endLive(); }));
+  updatePlayer();
 }
 
-function resize() {
-  const scale = window.devicePixelRatio || 1;
-  canvas.width = Math.round(window.innerWidth * scale);
-  canvas.height = Math.round(window.innerHeight * scale);
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  draw();
+/* Visuals and colours */
+
+function press(group, chosen) {
+  for (const button of $(group).children) button.setAttribute('aria-pressed', String(button.dataset.name === chosen));
 }
 
-/* Controls */
+function setVisual(name) {
+  if (!visuals[name] || (recorder && name === 'Blocks')) return;
+  visual = name;
+  press('visuals', name);
+  page.classList.toggle('showBlocks', name === 'Blocks');
+  $('alignment').hidden = name !== 'Bars';
+  $('record').disabled = !canRecord || name === 'Blocks';
+  $('record').title = name === 'Blocks' ? 'Blocks is made of page elements, so it can\'t be recorded' : '';
+  fadeScene(1);
+  lastSwitch = sound.beats;
+  lastSwitchTime = time;
+  save({ visual: name });
+  wake();
+}
+
+function setTheme(name) {
+  if (!themes[name]) return;
+  palette = themes[name];
+  press('themes', name);
+  page.style.setProperty('--accent', color(0));
+  paintBlocks();
+  save({ theme: name });
+  wake();
+}
+
+const following = (list, name) => list[(list.indexOf(name) + 1) % list.length];
+
+function nextVisual() {
+  let name = following(Object.keys(visuals), visual);
+  if (recorder && name === 'Blocks') name = following(Object.keys(visuals), name);
+  setVisual(name);
+}
+
+function setAuto(on) {
+  auto = on;
+  $('auto').setAttribute('aria-pressed', String(on));
+  lastSwitch = sound.beats;
+  lastSwitchTime = time;
+}
+
+/* Recording */
+
+const videoType = window.MediaRecorder && ['video/mp4', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
+const canRecord = Boolean(videoType && canvas.captureStream);
+
+function toggleRecording() {
+  if (recorder) return recorder.stop();
+  if (!canRecord || visual === 'Blocks') return;
+  setUpAudio();
+  const sink = context.createMediaStreamDestination();
+  analyser.connect(sink);
+  const stream = new MediaStream([...canvas.captureStream(60).getTracks(), ...sink.stream.getTracks()]);
+  const parts = [];
+  recorder = new MediaRecorder(stream, { mimeType: videoType, videoBitsPerSecond: 12e6 });
+  recorder.ondataavailable = (event) => parts.push(event.data);
+  recorder.onerror = () => say('Recording stopped because of a browser error.');
+  recorder.onstop = () => {
+    analyser.disconnect(sink);
+    stream.getTracks().forEach((track) => track.stop());
+    recorder = null;
+    showRecording();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob(parts, { type: videoType }));
+    link.download = `visualizer.${videoType.split('/')[1]}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    say('Video saved to your downloads.');
+  };
+  recorder.start(1000);
+  showRecording();
+  wake();
+}
+
+function showRecording() {
+  $('record').setAttribute('aria-pressed', String(Boolean(recorder)));
+  $('record').textContent = recorder ? 'Stop recording' : 'Record';
+  document.querySelector('[data-name="Blocks"]').disabled = Boolean(recorder);
+}
+
+/* Animation loop */
+
+let frame = 0;
+let previous = 0;
+let quiet = 0;
+
+function animate(now) {
+  const dt = Math.min(0.05, (now - previous) / 1000);
+  previous = now;
+  const waiting = page.classList.contains('start');
+  if (waiting) pretendSound(time);
+  else if (analyser) updateSound(dt);
+  drawFrame(dt);
+
+  if (auto && isPlaying() && (sound.beats - lastSwitch >= 32 || time - lastSwitchTime > 20)) nextVisual();
+
+  // Rest once the picture has settled, and until something changes
+  quiet = isPlaying() || recorder || sound.level > 0.004 ? 0 : quiet + dt;
+  const rest = waiting ? calm.matches : quiet > 1.2;
+  frame = rest ? 0 : requestAnimationFrame(animate);
+}
+
+function wake() {
+  quiet = 0;
+  if (frame) return;
+  previous = performance.now();
+  frame = requestAnimationFrame(animate);
+}
+
+/* Player bar */
+
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+function updatePlayer() {
+  const length = Number.isFinite(audio.duration) ? audio.duration : 0;
+  page.classList.toggle('playing', !audio.paused);
+  $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+  for (const button of $('player').querySelectorAll('button')) button.disabled = Boolean(live) || !songs.length;
+  $('seek').disabled = Boolean(live) || !length;
+  $('seek').max = length || 1;
+  $('seek').value = audio.currentTime;
+  $('seek').setAttribute('aria-valuetext', `${clock(audio.currentTime)} of ${clock(length)}`);
+  $('clock').textContent = live ? 'Live' : `${clock(audio.currentTime)} / ${clock(length)}`;
+}
 
 let hideTimer;
 function showControls() {
-  document.body.classList.remove('idle');
+  page.classList.remove('idle');
   clearTimeout(hideTimer);
-  if (!audio.paused) hideTimer = setTimeout(() => document.body.classList.add('idle'), HIDE_AFTER);
+  if (isPlaying()) hideTimer = setTimeout(() => page.classList.add('idle'), HIDE_AFTER);
 }
 
-$('audio_file').addEventListener('change', (event) => {
-  playSong(event.target.files[0]);
+for (const type of ['timeupdate', 'durationchange', 'emptied']) audio.addEventListener(type, updatePlayer);
+for (const type of ['play', 'pause']) {
+  audio.addEventListener(type, () => {
+    updatePlayer();
+    showControls();
+    wake();
+  });
+}
+audio.addEventListener('ended', () => {
+  if (songs.length) playSong((current + 1) % songs.length);
+});
+
+/* Input */
+
+const actions = {
+  choose: () => $('files').click(),
+  demo: playDemo,
+  mic: () => listen('mic'),
+  tab: () => listen('tab'),
+  play: togglePlay,
+  previous: () => step(-1),
+  next: () => step(1),
+  auto: () => setAuto(!auto),
+  record: toggleRecording,
+  fullscreen: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()),
+};
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-do]');
+  if (button) Promise.resolve(actions[button.dataset.do]()).then(() => { showControls(); wake(); });
+});
+
+$('files').addEventListener('change', (event) => {
+  addSongs(event.target.files);
   event.target.value = ''; // so the same song can be chosen again
+});
+$('seek').addEventListener('input', (event) => { audio.currentTime = event.target.value; });
+$('volume').addEventListener('input', (event) => {
+  save({ volume: Number(event.target.value) });
+  applyVolume();
+});
+function applyVolume() {
+  if (volume) volume.gain.value = settings.volume ** 2; // closer to how loudness is heard
+}
+audio.addEventListener('play', applyVolume);
+
+for (const [id, axis] of [['alignX', 'x'], ['alignY', 'y']]) {
+  $(id).value = align[axis] = settings[axis];
+  $(id).addEventListener('change', (event) => {
+    align[axis] = event.target.value;
+    save({ [axis]: event.target.value });
+    fadeScene(1);
+    wake();
+  });
+}
+
+const keys = {
+  ' ': togglePlay,
+  n: () => step(1),
+  p: () => step(-1),
+  v: nextVisual,
+  c: () => setTheme(following(Object.keys(themes), settings.theme)),
+  a: actions.auto,
+  r: toggleRecording,
+  f: () => document.fullscreenEnabled && actions.fullscreen(),
+  ArrowLeft: () => { audio.currentTime -= 5; },
+  ArrowRight: () => { audio.currentTime += 5; },
+};
+window.addEventListener('keydown', (event) => {
+  showControls();
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if (event.target.closest?.('input, select')) return;
+  if (event.key === ' ' && event.target.closest?.('button')) return; // space presses the button
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const numbered = Object.keys(visuals)[Number(key) - 1];
+  if (key !== ' ' && numbered) setVisual(numbered);
+  else if (keys[key]) {
+    event.preventDefault();
+    keys[key]();
+  }
 });
 
 window.addEventListener('dragover', (event) => {
   event.preventDefault();
-  document.body.classList.add('dropping');
+  page.classList.add('dropping');
 });
 window.addEventListener('dragleave', (event) => {
-  if (!event.relatedTarget) document.body.classList.remove('dropping');
+  if (!event.relatedTarget) page.classList.remove('dropping');
 });
 window.addEventListener('drop', (event) => {
   event.preventDefault();
-  document.body.classList.remove('dropping');
-  playSong(event.dataTransfer.files[0]);
+  page.classList.remove('dropping');
+  addSongs(event.dataTransfer.files);
 });
-
-window.addEventListener('keydown', (event) => {
-  showControls();
-  // Leave the space bar alone when it is operating a control
-  if (event.code !== 'Space' || event.target !== document.body || !audio.src) return;
-  event.preventDefault();
-  if (audio.paused) audio.play().catch(() => {});
-  else audio.pause();
-});
-
-audio.addEventListener('play', () => {
-  context?.resume();
-  start();
-  showControls();
-});
-audio.addEventListener('pause', showControls);
 for (const type of ['pointermove', 'pointerdown', 'focusin']) window.addEventListener(type, showControls);
-for (const select of [horAlign, vertAlign]) select.addEventListener('change', draw);
+window.addEventListener('resize', () => {
+  resizeCanvas();
+  wake();
+});
 
-if (document.fullscreenEnabled) {
-  $('fullscreen').addEventListener('click', () => {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else document.documentElement.requestFullscreen();
-  });
-} else {
-  $('fullscreen').hidden = true;
+/* Build the page */
+
+Object.keys(visuals).forEach((name, i) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = name;
+  button.dataset.name = name;
+  button.title = `Press ${i + 1}`;
+  button.addEventListener('click', () => setVisual(name));
+  $('visuals').append(button);
+});
+for (const [name, colors] of Object.entries(themes)) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.name = name;
+  button.ariaLabel = button.title = name;
+  button.style.backgroundImage = `linear-gradient(135deg, ${colors.map((c) => `rgb(${c})`).join(', ')})`;
+  button.addEventListener('click', () => setTheme(name));
+  $('themes').append(button);
 }
+$('volume').value = settings.volume;
+$('fullscreen').hidden = !document.fullscreenEnabled;
+$('record').hidden = !canRecord;
+$('tab').hidden = !navigator.mediaDevices?.getDisplayMedia;
+for (const button of document.querySelectorAll('[data-do="mic"]')) button.hidden = !navigator.mediaDevices?.getUserMedia;
 
-window.addEventListener('resize', resize);
-resize();
+resizeCanvas();
+setTheme(themes[settings.theme] ? settings.theme : 'Ember');
+setVisual(visuals[settings.visual] ? settings.visual : 'Bars');
+updatePlayer();
