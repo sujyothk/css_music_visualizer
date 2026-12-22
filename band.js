@@ -187,11 +187,11 @@ function reach(a, b, upper, lower, side) {
   return [[a[0] + (dx * along - dy * out) / far, a[1] + (dy * along + dx * out) / far], [a[0] + dx, a[1] + dy]];
 }
 
-function arm(shoulder, hand, side, name) {
+function arm(shoulder, hand, side, name, long = 1) {
   // An elbow can bend two ways. It always heads for the one that hangs down and away from the
   // body, and slides there over a moment rather than flipping in a single frame.
   const relaxed = ([[x, y]]) => y + x * side * 0.6;
-  const [one, other] = [reach(shoulder, hand, 0.3, 0.29, 1), reach(shoulder, hand, 0.3, 0.29, -1)];
+  const [one, other] = [reach(shoulder, hand, 0.3 * long, 0.29 * long, 1), reach(shoulder, hand, 0.3 * long, 0.29 * long, -1)];
   const lean = relaxed(one) > relaxed(other) + 0.02 ? 1 : relaxed(other) > relaxed(one) + 0.02 ? 0 : band.elbows[name] ?? 1;
   const weight = (band.elbows[name] = name in band.elbows ? glide(band.elbows[name], lean, band.dt, 9) : lean);
   const elbow = between(other[0], one[0], weight);
@@ -412,9 +412,9 @@ function drawDrummer(ink, light) {
   cymbal(-0.6, -0.86, 0.19, shake(hats, 50) * 0.3, 0);
   dot(-0.6, -0.86 - gap, 0.19, 0.014);
   cymbal(0.64, -1.16, 0.22, -0.16 + shake(Math.min(1.6, snare * 0.6 + kick * 0.3 + drummer.crash * 1.4), 34), 0);
-  drum(0.52, -0.62, 0.19, 0.4);
-  line(0.016, [0.35, 0], [0.35, -0.5]);
-  line(0.016, [0.69, 0], [0.69, -0.5]);
+  drum(0.6, -0.6, 0.17, 0.38);
+  line(0.016, [0.46, 0], [0.46, -0.5]);
+  line(0.016, [0.74, 0], [0.74, -0.5]);
 
   // Seated, one leg behind the bass drum and one out to the side
   line(0.03, [0, -0.5], [0, 0]);
@@ -423,10 +423,11 @@ function drawDrummer(ink, light) {
   jacket(sway, top, 0, -0.52, 0.86);
   head(sway, top - 0.12 + bob * 0.6, sway * 2, 'bob', 0);
 
-  drum(-0.4, -0.7 + snare * 0.012, 0.17, 0.13);
-  line(0.016, [-0.4, -0.57], [-0.4, -0.18]);
-  line(0.016, [-0.53, 0], [-0.4, -0.22], [-0.27, 0]);
-  drum(0.18, -0.82, 0.14, 0.17);
+  // Each hand keeps to its own side: hi-hat on the left, snare and toms on the right
+  drum(0.27, -0.68 + snare * 0.012, 0.15, 0.12);
+  line(0.016, [0.27, -0.56], [0.27, -0.2]);
+  line(0.016, [0.15, 0], [0.27, -0.22], [0.39, 0]);
+  drum(0.1, -0.9, 0.12, 0.14);
   // The bass drum jumps outwards on every kick
   const round = 0.27 * (1 + kick * 0.07);
   g.fillStyle = light;
@@ -441,18 +442,18 @@ function drawDrummer(ink, light) {
   const stick = (hand, tip) => line(0.017, between(hand, tip, -0.12), tip);
   const hatHand = [-0.42, -1.0 - (1 - hats) * 0.1 - Math.sin(trickAt(drummer, 'twirl') * Math.PI) * 0.25];
   const hatTip = [-0.58, -0.88 - (1 - hats) * 0.2];
-  const snareHand = [-0.12, -0.84 - (1 - snare) * 0.14];
-  const snareTip = [-0.36, -0.72 - (1 - snare) * 0.34];
+  const snareHand = [0.27, -0.82 - (1 - snare) * 0.12];
+  const snareTip = [0.36, -0.69 - (1 - snare) * 0.28];
   const shakeHand = [-0.36 + drummer.stroke * 0.05, -1.52 - drummer.stroke * 0.02];
   const left = between(hatHand, shakeHand, shaker);
-  const crashHand = [0.42, -1.42 + drummer.crash * 0.2];
+  const crashHand = [0.46, -1.3 + drummer.crash * 0.14];
   // In a fill, the right hand crosses to the toms on its side of the kit
   const tomHit = drummer.tomHit;
-  const tomHand = between([0.04, -1.0 - (1 - tomHit) * 0.14], [0.36, -0.84 - (1 - tomHit) * 0.14], drummer.tom);
-  const tomTip = between([0.17, -0.86 - (1 - tomHit) * 0.3], [0.5, -0.66 - (1 - tomHit) * 0.3], drummer.tom);
+  const tomHand = between([0.2, -1.0 - (1 - tomHit) * 0.1], [0.45, -0.8 - (1 - tomHit) * 0.14], drummer.tom);
+  const tomTip = between([0.1, -0.92 - (1 - tomHit) * 0.26], [0.6, -0.62 - (1 - tomHit) * 0.3], drummer.tom);
   const hand = between(snareHand, tomHand, drummer.fill);
-  const right = between(between(hand, [0.24, -0.62], shaker), crashHand, drummer.reach * (1 - shaker));
-  const crashTip = [0.6, -1.3 + drummer.crash * 0.14];
+  const right = between(between(hand, [0.24, -0.72], shaker), crashHand, drummer.reach * (1 - shaker));
+  const crashTip = [0.64, -1.2 + drummer.crash * 0.1];
   if (shaker < 0.5) {
     // A twirl spins the stick a full turn around the hand
     const twirl = trickAt(drummer, 'twirl') * TAU * 2;
@@ -466,8 +467,8 @@ function drawDrummer(ink, light) {
     g.stroke();
     for (let i = 0; i < 6; i++) dot(left[0] - 0.05 + Math.cos(i * 1.05) * 0.125, left[1] - 0.12 + Math.sin(i * 1.05) * 0.125, 0.026);
   }
-  arm([sway - 0.16, top + 0.07], left, -1, 'drums0');
-  arm([sway + 0.16, top + 0.07], right, 1, 'drums1');
+  arm([sway - 0.16, top + 0.07], left, -1, 'drums0', 0.86);
+  arm([sway + 0.16, top + 0.07], right, 1, 'drums1', 0.86);
 }
 
 /* The scene */
