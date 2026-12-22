@@ -10,12 +10,15 @@ const newBand = () => ({
   move: 0.3, // how much everyone is moving
   sinceSwap: 0,
   heard: Object.fromEntries(PARTS.map((name) => [name, 0])),
+  usual: Object.fromEntries(PARTS.map((name) => [name, 0])), // over the last 20 seconds or so
   players: [
     { x: -0.212, hair: 'round', wide: 1, plays: 'bass' },
     { x: -0.078, hair: 'short', wide: 1.08, plays: 'voice' },
     { x: 0.243, hair: 'long', wide: 0.95, plays: 'guitar' },
-  ].map((player) => ({ ...player, next: null, up: 1, held: 0, stroke: 1, accent: 0, pitch: 0.5, busy: 0 })),
-  drummer: { shaker: 0, sinceDrum: 0, hits: 0, side: 1, stroke: 1, kick: 0, snare: 0, hats: 0 },
+  ].map((player) => ({ ...player, trick: null, flair: 0, next: null, up: 1, held: 0, stroke: 1, accent: 0, pitch: 0.5, busy: 0 })),
+  drummer: { trick: null, shaker: 0, sinceDrum: 0, hits: 0, side: 1, stroke: 1, kick: 0, snare: 0, hats: 0, crash: 0, reach: 0 },
+  dt: 0,
+  trickIn: 12 + Math.random() * 15, // seconds until someone shows off
   elbows: {}, // which way each elbow bends, so it never flips over from one frame to the next
 });
 let band = newBand();
@@ -26,6 +29,7 @@ const glide = (from, to, dt, rate) => from + (to - from) * (1 - Math.exp(-dt * r
 /* Who plays what */
 
 function rehearse(dt) {
+  band.dt = dt;
   const calmly = calm.matches ? 0.3 : 1;
   // Fast songs are danced at half speed, which also stops the dancing lurching when the tempo
   // reading flips between a speed and its double
@@ -41,28 +45,54 @@ function rehearse(dt) {
   band.pull -= pulled;
   band.move = glide(band.move, (isPlaying() ? 0.45 + Math.min(0.75, sound.level * 1.4) : 0.22) * calmly, dt, 2);
   band.sinceSwap += dt;
-  for (const name of PARTS) band.heard[name] = glide(band.heard[name], parts[name].level, dt, 1.1);
+  for (const name of PARTS) {
+    band.heard[name] = glide(band.heard[name], parts[name].level, dt, 1.1);
+    band.usual[name] = glide(band.usual[name], band.heard[name], dt, 0.05);
+  }
+  // In a full mix most parts read as loud, so a part that has just come in counts for more:
+  // that is what a listener notices, like a sax solo starting
+  const weight = (name) => band.heard[name] + Math.max(0, band.heard[name] - band.usual[name]) * 1.2;
 
   // One swap at a time: the player whose part matters least takes up the loudest part nobody
   // has. It has to be clearly louder, and players keep an instrument for a few seconds.
   const taken = band.players.map((player) => player.next || player.plays);
-  const [wanted] = PARTS.filter((name) => !taken.includes(name)).sort((a, b) => band.heard[b] - band.heard[a]);
-  const [spare] = band.players.filter((player) => !player.next && player.up === 1).sort((a, b) => band.heard[a.plays] - band.heard[b.plays]);
+  const [wanted] = PARTS.filter((name) => !taken.includes(name)).sort((a, b) => weight(b) - weight(a));
+  const [spare] = band.players.filter((player) => !player.next && player.up === 1).sort((a, b) => weight(a.plays) - weight(b.plays));
   const onBeat = sound.beat > 0.8 || band.sinceSwap > 5;
-  if (isPlaying() && spare && spare.held > 5 && band.sinceSwap > 1.5 && onBeat && band.heard[wanted] > Math.max(0.3, band.heard[spare.plays] + 0.2)) {
+  if (isPlaying() && spare && spare.held > 5 && band.sinceSwap > 1.5 && onBeat && weight(wanted) > Math.max(0.3, weight(spare.plays) + 0.2)) {
     spare.next = wanted;
     band.sinceSwap = 0;
+  }
+
+  // Now and then, on a beat, somebody does a trick
+  band.trickIn -= isPlaying() ? dt : 0;
+  const ready = band.players.filter((player) => player.busy > 0.3 && player.up === 1 && !player.next);
+  if (band.trickIn <= 0 && sound.beat > 0.8 && !calm.matches && !band.players.some((player) => player.next)) {
+    const who = [...ready, ...(drums.snare.level > 0.2 && band.drummer.shaker === 0 ? [band.drummer] : [])];
+    const performer = who[Math.floor(Math.random() * who.length)];
+    if (performer) {
+      const name = performer === band.drummer ? 'twirl' : ['jump', 'spin', 'rock'][Math.floor(Math.random() * 3)];
+      performer.trick = { name, at: band.phase, beats: { jump: 1, spin: 2, rock: 3, twirl: 2 }[name] };
+    }
+    band.trickIn = 15 + Math.random() * 20;
+  }
+  for (const performer of [...band.players, band.drummer]) {
+    if (performer.trick && band.phase - performer.trick.at >= performer.trick.beats) performer.trick = null;
   }
 
   for (const player of band.players) {
     player.held += dt;
     if (player.next) {
       player.up = Math.max(0, player.up - dt / 0.38);
-      if (player.up === 0) Object.assign(player, { plays: player.next, next: null, held: 0 });
+      if (player.up === 0) {
+        Object.assign(player, { plays: player.next, next: null, held: 0 });
+        band.drummer.crash = 1; // the drummer marks the change
+      }
     } else player.up = Math.min(1, player.up + dt / 0.48);
     const part = parts[player.plays];
     // Smoothed, so a player does not keep stopping and starting
-    const playing = isPlaying() ? Math.min(1, Math.max(0, band.heard[player.plays] - 0.12) * 4) : 0;
+    // A voice reading has to be higher, as a busy mix of instruments can pass for a quiet singer
+    const playing = isPlaying() ? Math.min(1, Math.max(0, band.heard[player.plays] - (player.plays === 'voice' ? 0.38 : 0.12)) * 4) : 0;
     player.busy = glide(player.busy, playing, dt, 3);
     // Strums and presses keep time with the beat, and land harder when a note is heard
     player.accent = glide(player.accent, part.hit, dt, part.hit > player.accent ? 30 : 6);
@@ -80,6 +110,9 @@ function rehearse(dt) {
     drummer.side *= -1;
   }
   drummer.stroke = glide(drummer.stroke, drummer.side, dt, 25);
+  drummer.crash *= Math.exp(-dt * 3);
+  // Raises a stick while someone swaps, ready to hit the crash cymbal
+  drummer.reach = glide(drummer.reach, band.players.some((player) => player.next) || drummer.crash > 0.5 ? 1 : 0, dt, 8);
   // Sticks come down fast but not in a single frame, and go back up slowly
   for (const name of DRUMS) drummer[name] = glide(drummer[name], drums[name].hit, dt, drums[name].hit > drummer[name] ? 45 : 14);
 }
@@ -131,16 +164,14 @@ function reach(a, b, upper, lower, side) {
 }
 
 function arm(shoulder, hand, side, name) {
-  // Of the two ways an elbow can bend, prefer the one that hangs down and points away from the
-  // body, but only change over once the other is clearly better, so it cannot flicker
+  // An elbow can bend two ways. It always heads for the one that hangs down and away from the
+  // body, and slides there over a moment rather than flipping in a single frame.
   const relaxed = ([[x, y]]) => y + x * side * 0.6;
-  const ways = { 1: reach(shoulder, hand, 0.3, 0.29, 1), '-1': reach(shoulder, hand, 0.3, 0.29, -1) };
-  let bend = band.elbows[name] || (relaxed(ways[1]) > relaxed(ways[-1]) ? 1 : -1);
-  // Changing over is only invisible when the arm is nearly straight and both ways meet
-  const apart = Math.hypot(ways[1][0][0] - ways[-1][0][0], ways[1][0][1] - ways[-1][0][1]);
-  if (apart < 0.06 && relaxed(ways[-bend]) > relaxed(ways[bend])) bend = -bend;
-  band.elbows[name] = bend;
-  const [elbow, wrist] = ways[bend];
+  const [one, other] = [reach(shoulder, hand, 0.3, 0.29, 1), reach(shoulder, hand, 0.3, 0.29, -1)];
+  const lean = relaxed(one) > relaxed(other) + 0.02 ? 1 : relaxed(other) > relaxed(one) + 0.02 ? 0 : band.elbows[name] ?? 1;
+  const weight = (band.elbows[name] = name in band.elbows ? glide(band.elbows[name], lean, band.dt, 9) : lean);
+  const elbow = between(other[0], one[0], weight);
+  const wrist = one[1];
   limb(shoulder, elbow, 0.075, 0.055);
   limb(elbow, wrist, 0.055, 0.034);
   dot(wrist[0], wrist[1], 0.042);
@@ -212,8 +243,8 @@ const instruments = {
     dot(0.36, -0.012, 0.15, 0.022);
     limb(top, [mouth[0] + 0.07, mouth[1] + 0.02], 0.022, 0.036);
     // One hand on the stand. The other rises with the voice.
-    const lift = player.busy * (0.35 + player.pitch * 0.65);
-    return [[-0.3 - lift * 0.28, -0.86 - lift * 1.1 - Math.sin(phase * Math.PI) * 0.05 * move], [0.297, -1.08]];
+    const lift = Math.max(player.flair, player.busy * (0.35 + player.pitch * 0.65));
+    return [[-0.3 - lift * 0.45, -0.86 - lift * 0.72 - Math.sin(phase * Math.PI) * 0.05 * move], [0.297, -1.08]];
   },
 
   keys(player, { phase, move }) {
@@ -225,14 +256,14 @@ const instruments = {
     shape([-0.45, y - 0.045], [0.45, y - 0.045], [0.45, y + 0.045], [-0.45, y + 0.045]);
     const press = (side) => y - 0.075 - Math.max(0, player.stroke * side) * 0.09 * player.busy;
     const shift = (player.pitch - 0.5) * 0.16 * player.busy;
-    return [[-0.24 + shift, press(1)], [0.24 + shift, press(-1)]];
+    return [[-0.24 + shift, press(1)], between([0.24 + shift, press(-1)], [0.5, -1.9], player.flair)];
   },
 
   sax(player, { mouth, move, phase }) {
     const [x, y] = [mouth[0] + 0.07, mouth[1] + 0.02];
     g.save();
     g.translate(x, y);
-    g.rotate(-0.1 - player.busy * (0.02 + player.pitch * 0.12) + Math.sin(phase * Math.PI) * 0.03 * move);
+    g.rotate(-0.1 - player.busy * (0.02 + player.pitch * 0.12) - player.flair * 0.35 + Math.sin(phase * Math.PI) * 0.03 * move);
     line(0.028, [-0.03, 0.005], [0.06, -0.035], [0.12, 0]);
     limb([0.12, 0], [0.2, 0.52], 0.022, 0.052);
     g.lineWidth = 0.105;
@@ -256,7 +287,7 @@ const instruments = {
 function strings(player, { hips, phase, move }, isBass) {
   const long = isBass ? 0.92 : 0.74;
   const size = isBass ? 1.12 : 1;
-  const angle = -0.5 - Math.sin(phase * Math.PI) * 0.05 * move - player.busy * player.pitch * 0.08;
+  const angle = -0.5 - Math.sin(phase * Math.PI) * 0.05 * move - player.busy * player.pitch * 0.08 - player.flair * 0.6;
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
   const x = hips - 0.06;
   const y = -1.02;
@@ -283,26 +314,40 @@ function strings(player, { hips, phase, move }, isBass) {
 
 /* Players */
 
+// How far through a trick, 0 to 1, or 0 when there is none
+const trickAt = (performer, name) => (performer.trick?.name === name ? Math.min(1, (band.phase - performer.trick.at) / performer.trick.beats) : 0);
+
 function drawPlayer(player, i) {
   const { move } = band;
+  // Tricks: a jump, a spin on the spot, or a lean back with the instrument held up high
+  const jump = Math.sin(trickAt(player, 'jump') * Math.PI);
+  const spin = trickAt(player, 'spin');
+  player.flair = Math.sin(trickAt(player, 'rock') * Math.PI) ** 0.7;
+  g.translate(0, -jump * 0.3);
+  g.rotate(-player.flair * 0.12);
+  if (spin) {
+    const turn = Math.cos(spin * TAU);
+    g.scale(Math.abs(turn) < 0.05 ? Math.sign(turn || 1) * 0.05 : turn, 1);
+  }
   const phase = band.phase + i * 0.06; // nobody is in perfect step
   const sway = Math.sin(phase * Math.PI + i * 0.9) * 0.045 * move;
   const dip = (0.5 + 0.5 * Math.cos(phase * TAU)) * 0.034 * move;
   const hips = sway;
   const chest = sway * 0.35 + (player.plays === 'sax' ? -0.03 * player.busy * player.up : 0);
-  const hipY = -0.915 + dip;
-  const top = -1.46 + dip * 1.1;
+  const crouch = 1 - ease(player.up); // bends down to swap instruments
+  const hipY = -0.915 + dip + crouch * 0.24;
+  const top = -1.46 + dip * 1.1 + crouch * 0.3;
   const tilt = Math.sin(phase * Math.PI + i) * 0.09 * move + (player.plays === 'voice' ? 0.06 : 0);
   const nod = Math.max(0, Math.cos(phase * TAU)) * 0.025 * move;
 
-  leg([hips - 0.085, hipY], [-0.23, 0], 1);
-  leg([hips + 0.085, hipY], [0.23, 0], -1);
+  leg([hips - 0.085, hipY], [-0.23 + jump * 0.08, -jump * 0.2], 1);
+  leg([hips + 0.085, hipY], [0.23 - jump * 0.08, -jump * 0.2], -1);
   jacket(chest, top, hips, hipY + 0.13, player.wide);
   head(chest, top - 0.12 + nod, tilt, player.hair, -sway * 1.2);
 
-  // Swapping: the old instrument goes down behind the edge of the stage, a new one comes up
+  // Swapping: the old instrument is put down behind the edge of the stage, a new one comes up
   const up = ease(player.up);
-  const drop = (1 - up) * 1.75;
+  const drop = (1 - up) * 1.3;
   g.save();
   g.translate(0, drop);
   const mouth = [chest + tilt * 0.2, top - 0.1 + nod];
@@ -311,7 +356,7 @@ function drawPlayer(player, i) {
   const grip = Math.max(0, Math.min(1, 1.25 - drop * 1.3)); // lets go once it is out of reach
   hands.forEach(([x, y], n) => {
     const side = n ? 1 : -1;
-    const hand = between([side * 0.27 + hips, -0.86 + dip], [x, y + drop], grip);
+    const hand = between([side * 0.27 + hips, -0.86 + dip + crouch * 0.28], [x, y + drop], grip);
     arm([chest + side * 0.185 * player.wide, top + 0.07], hand, side, `${i}${n}`);
   });
 }
@@ -342,7 +387,7 @@ function drawDrummer(ink, light) {
   const gap = 0.028 * (1 - hats);
   cymbal(-0.6, -0.86, 0.19, shake(hats, 50) * 0.3, 0);
   dot(-0.6, -0.86 - gap, 0.19, 0.014);
-  cymbal(0.64, -1.16, 0.22, -0.16 + shake(snare * 0.6 + kick * 0.3, 34), 0);
+  cymbal(0.64, -1.16, 0.22, -0.16 + shake(Math.min(1.6, snare * 0.6 + kick * 0.3 + drummer.crash * 1.4), 34), 0);
   drum(0.52, -0.62, 0.19, 0.4);
   line(0.016, [0.35, 0], [0.35, -0.5]);
   line(0.016, [0.69, 0], [0.69, -0.5]);
@@ -370,16 +415,21 @@ function drawDrummer(ink, light) {
 
   // Sticks rest in the air and snap down as each drum is hit
   const stick = (hand, tip) => line(0.017, between(hand, tip, -0.12), tip);
-  const hatHand = [-0.42, -1.0 - (1 - hats) * 0.1];
+  const hatHand = [-0.42, -1.0 - (1 - hats) * 0.1 - Math.sin(trickAt(drummer, 'twirl') * Math.PI) * 0.25];
   const hatTip = [-0.58, -0.88 - (1 - hats) * 0.2];
   const snareHand = [-0.12, -0.84 - (1 - snare) * 0.14];
   const snareTip = [-0.36, -0.72 - (1 - snare) * 0.34];
   const shakeHand = [-0.36 + drummer.stroke * 0.05, -1.52 - drummer.stroke * 0.02];
   const left = between(hatHand, shakeHand, shaker);
-  const right = between(snareHand, [0.24, -0.62], shaker);
+  const crashHand = [0.42, -1.42 + drummer.crash * 0.2];
+  const right = between(between(snareHand, [0.24, -0.62], shaker), crashHand, drummer.reach * (1 - shaker));
+  const crashTip = [0.6, -1.3 + drummer.crash * 0.14];
   if (shaker < 0.5) {
-    stick(left, hatTip);
-    stick(right, snareTip);
+    // A twirl spins the stick a full turn around the hand
+    const twirl = trickAt(drummer, 'twirl') * TAU * 2;
+    const [dx, dy] = [hatTip[0] - left[0], hatTip[1] - left[1]];
+    stick(left, [left[0] + dx * Math.cos(twirl) - dy * Math.sin(twirl), left[1] + dx * Math.sin(twirl) + dy * Math.cos(twirl)]);
+    stick(right, between(snareTip, crashTip, drummer.reach));
   } else {
     g.lineWidth = 0.028;
     g.beginPath();

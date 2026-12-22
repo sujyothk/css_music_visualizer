@@ -65,7 +65,7 @@ function findParts(dt) {
       if (apart < closest) [closest, match] = [apart, note];
     }
     if (!match) {
-      notes.push({ ...peak, age: 0, drift: 0, fall: 0, seen: 0, from: peak, since: 0, checks: 0 });
+      notes.push({ ...peak, age: 0, drift: 0, bend: 0, fall: 0, seen: 0, from: peak, since: 0, checks: 0 });
       continue;
     }
     match.age += match.seen;
@@ -76,7 +76,8 @@ function findParts(dt) {
       Object.assign(match, { since: 0, from: peak }); // still swelling
     } else if (match.since > 0.08) {
       // Compare across a longer stretch than one frame, where a reading is mostly jitter
-      const drift = Math.abs(1200 * Math.log2(peak.hz / match.from.hz)) / match.since;
+      match.bend = (1200 * Math.log2(peak.hz / match.from.hz)) / match.since; // which way, just now
+      const drift = Math.abs(match.bend);
       const fall = (match.from.loud - peak.loud) / match.since;
       const ease = match.checks > 1 ? 0.4 : 1;
       match.drift += (drift - match.drift) * ease;
@@ -94,7 +95,15 @@ function findParts(dt) {
   // Bass notes can be short, so one check is enough. A kick dies away faster, and drops in pitch.
   const deep = notes.filter((note) => note.checks > 0 && note.hz < 180 && note.fall < 1.5 && note.drift < 400);
   const middle = held.filter((note) => note.hz >= 180);
-  const wobbly = middle.filter((note) => note.drift > 200 && note.drift < 2000); // sung notes never sit still
+  // Sung notes never sit still. But a chord from several instruments also seems to wobble, as
+  // they beat against each other, so a voice also needs an overtone that bends the same way at
+  // the same moment: one source moves all its overtones together, a crowd moves them at random.
+  const together = (note) => notes.some((other) => {
+    const apart = Math.log2(other.hz / note.hz);
+    const overtone = [1, Math.log2(3), -1].some((step) => Math.abs(apart - step) * 1200 < 45);
+    return overtone && other.drift > 150 && Math.sign(other.bend) === Math.sign(note.bend) && Math.abs(other.bend) > 80;
+  });
+  const wobbly = middle.filter((note) => note.drift > 200 && note.drift < 2000 && Math.abs(note.bend) > 80 && together(note));
   const still = middle.filter((note) => note.drift <= 200);
   const falling = still.filter((note) => note.fall > 0.14); // plucked strings fade from the start
   const steady = still.filter((note) => note.fall <= 0.14);
