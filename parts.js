@@ -91,7 +91,8 @@ function findParts(dt) {
   const strongest = (list) => list.reduce((best, note) => (note.loud > (best?.loud || 0) ? note : best), null);
   const total = (list, enough) => Math.min(1, list.reduce((sum, note) => sum + note.loud, 0) / enough);
 
-  const deep = held.filter((note) => note.hz < 180 && note.fall < 0.9); // a kick dies away faster than that
+  // Bass notes can be short, so one check is enough. A kick dies away faster, and drops in pitch.
+  const deep = notes.filter((note) => note.checks > 0 && note.hz < 180 && note.fall < 1.5 && note.drift < 400);
   const middle = held.filter((note) => note.hz >= 180);
   const wobbly = middle.filter((note) => note.drift > 200 && note.drift < 2000); // sung notes never sit still
   const still = middle.filter((note) => note.drift <= 200);

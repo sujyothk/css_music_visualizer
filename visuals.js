@@ -468,7 +468,7 @@ function drawFrame(dt) {
     g = layer.g;
     visuals[name].draw(dt);
     const shown = ease(layer.weight);
-    zoomTo(1 + sound.beat * 0.018 + (calm.matches ? 0 : (1 - shown) * 0.08));
+    zoomTo(1 + (visuals[name].still ? 0 : sound.beat * 0.018) + (calm.matches ? 0 : (1 - shown) * 0.08));
     screen2d.globalAlpha = shown;
     screen2d.drawImage(g.canvas, 0, 0);
     if (visuals[name].glow) {
