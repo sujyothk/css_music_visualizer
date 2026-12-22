@@ -16,7 +16,7 @@ const newBand = () => ({
     { x: -0.078, hair: 'short', wide: 1.08, plays: 'voice' },
     { x: 0.243, hair: 'long', wide: 0.95, plays: 'guitar' },
   ].map((player) => ({ ...player, trick: null, flair: 0, next: null, up: 1, held: 0, stroke: 1, accent: 0, pitch: 0.5, busy: 0 })),
-  drummer: { trick: null, shaker: 0, sinceDrum: 0, hits: 0, side: 1, stroke: 1, kick: 0, snare: 0, hats: 0, crash: 0, reach: 0 },
+  drummer: { trick: null, shaker: 0, sinceDrum: 0, hits: 0, side: 1, stroke: 1, kick: 0, snare: 0, hats: 0, crash: 0, reach: 0, count: 0, fills: false, fill: 0, tom: 0, tomHit: 0, lastSnare: 0, rolls: 0 },
   dt: 0,
   trickIn: 12 + Math.random() * 15, // seconds until someone shows off
   elbows: {}, // which way each elbow bends, so it never flips over from one frame to the next
@@ -111,8 +111,32 @@ function rehearse(dt) {
   }
   drummer.stroke = glide(drummer.stroke, drummer.side, dt, 25);
   drummer.crash *= Math.exp(-dt * 3);
-  // Raises a stick while someone swaps, ready to hit the crash cymbal
-  drummer.reach = glide(drummer.reach, band.players.some((player) => player.next) || drummer.crash > 0.5 ? 1 : 0, dt, 8);
+
+  // Fills: on the last beat of some eight-beat phrases the right hand runs down the toms,
+  // then hits the crash on the next one. Quick runs of snare hits count as a fill too.
+  const count = Math.floor(band.phase);
+  const playingDrums = isPlaying() && (drums.kick.level > 0.15 || drums.snare.level > 0.15) && drummer.shaker === 0;
+  if (count !== drummer.count) {
+    drummer.count = count;
+    if (count % 8 === 0) {
+      if (drummer.fills && playingDrums) drummer.crash = 1;
+      drummer.fills = Math.random() < 0.5;
+    }
+  }
+  if (drums.snare.hit === 1) {
+    drummer.rolls = time - drummer.lastSnare < 0.22 ? drummer.rolls + 1 : 0;
+    drummer.lastSnare = time;
+  }
+  const rolling = drummer.rolls >= 2 && time - drummer.lastSnare < 0.3;
+  const fillBeat = drummer.fills && count % 8 === 7;
+  drummer.fill = glide(drummer.fill, playingDrums && (fillBeat || rolling) ? 1 : 0, dt, 14);
+  // Four strokes in the beat: rack tom, rack tom, floor tom, floor tom
+  const quarter = (band.phase % 1) * 4;
+  drummer.tom = glide(drummer.tom, quarter >= 2 ? 1 : 0, dt, 18);
+  drummer.tomHit = Math.max(1 - (quarter % 1) * 2.5, 0);
+  // Raises a stick ahead of a crash: while someone swaps, or at the end of a fill
+  const crashNext = band.players.some((player) => player.next) || drummer.crash > 0.5 || (fillBeat && quarter > 3.2);
+  drummer.reach = glide(drummer.reach, crashNext ? 1 : 0, dt, 10);
   // Sticks come down fast but not in a single frame, and go back up slowly
   for (const name of DRUMS) drummer[name] = glide(drummer[name], drums[name].hit, dt, drums[name].hit > drummer[name] ? 45 : 14);
 }
@@ -422,14 +446,19 @@ function drawDrummer(ink, light) {
   const shakeHand = [-0.36 + drummer.stroke * 0.05, -1.52 - drummer.stroke * 0.02];
   const left = between(hatHand, shakeHand, shaker);
   const crashHand = [0.42, -1.42 + drummer.crash * 0.2];
-  const right = between(between(snareHand, [0.24, -0.62], shaker), crashHand, drummer.reach * (1 - shaker));
+  // In a fill, the right hand crosses to the toms on its side of the kit
+  const tomHit = drummer.tomHit;
+  const tomHand = between([0.04, -1.0 - (1 - tomHit) * 0.14], [0.36, -0.84 - (1 - tomHit) * 0.14], drummer.tom);
+  const tomTip = between([0.17, -0.86 - (1 - tomHit) * 0.3], [0.5, -0.66 - (1 - tomHit) * 0.3], drummer.tom);
+  const hand = between(snareHand, tomHand, drummer.fill);
+  const right = between(between(hand, [0.24, -0.62], shaker), crashHand, drummer.reach * (1 - shaker));
   const crashTip = [0.6, -1.3 + drummer.crash * 0.14];
   if (shaker < 0.5) {
     // A twirl spins the stick a full turn around the hand
     const twirl = trickAt(drummer, 'twirl') * TAU * 2;
     const [dx, dy] = [hatTip[0] - left[0], hatTip[1] - left[1]];
     stick(left, [left[0] + dx * Math.cos(twirl) - dy * Math.sin(twirl), left[1] + dx * Math.sin(twirl) + dy * Math.cos(twirl)]);
-    stick(right, between(snareTip, crashTip, drummer.reach));
+    stick(right, between(between(snareTip, tomTip, drummer.fill), crashTip, drummer.reach));
   } else {
     g.lineWidth = 0.028;
     g.beginPath();
